@@ -8,7 +8,10 @@ import {
   updateEvent,
   validateEventInput,
 } from "../services/event.service.js";
-import { registerForEvent } from "../services/registration.service.js";
+import {
+  checkInRegistration,
+  registerForEvent,
+} from "../services/registration.service.js";
 
 export const eventRouter = Router();
 
@@ -99,6 +102,25 @@ eventRouter.get(
     try {
       const roster = await getEventRoster(req.params.id, req.currentUser!.id);
       res.status(200).json({ data: roster });
+    } catch (error) {
+      next(error);
+    }
+  }
+);
+
+// POST /api/events/:id/registrations/:regId/check-in — owning ORGANIZER only (F-07 3.2, BR-04, BR-05, BR-09)
+eventRouter.post(
+  "/:id/registrations/:regId/check-in",
+  requireRole("ORGANIZER"),
+  async (req: Request, res: Response, next: NextFunction) => {
+    try {
+      // Body is ignored; organizer identity comes from the session (BR-04).
+      const registration = await checkInRegistration(
+        req.params.id,
+        req.params.regId,
+        req.currentUser!.id
+      );
+      res.status(200).json({ data: { registration } });
     } catch (error) {
       next(error);
     }

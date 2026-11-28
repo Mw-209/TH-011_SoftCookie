@@ -455,3 +455,86 @@ export async function getOwnedRegistration(
 
   return toRegistrationWithEvent(row as RegistrationRow);
 }
+
+// ---------------------------------------------------------------------------
+// F-07: Participant Check-In & Attendance Recording
+// ---------------------------------------------------------------------------
+
+export interface CheckInInput {
+  status: RegistrationStatus | "REGISTERED" | "ATTENDED" | "CANCELLED";
+}
+
+/**
+ * Pure evaluation of BR-09: only a REGISTERED row may transition to ATTENDED.
+ * Kept free of database access so it is unit-testable (TEST-53 / UNIT-08).
+ */
+export function assertCheckInEligible({ status }: CheckInInput): void {
+  if (status !== RegistrationStatus.REGISTERED) {
+    throw ApiError.invalidStateTransition(
+      status === RegistrationStatus.ATTENDED
+        ? "This participant has already been checked in."
+        : "A cancelled registration cannot be checked in."
+    );
+  }
+}
+
+/**
+ * Marks a registration as ATTENDED with a checkedInAt timestamp (F-07, FR-10,
+ * BR-09). Only the owning ORGANIZER may call this (BR-04, BR-05).
+ *
+ * Checks run in this order: event not found (404), not the owner (403),
+ * registration not found / wrong event (404), then under the event lock wrong
+ * state (409 INVALID_STATE_TRANSITION).
+ *
+ * The event row is locked with SELECT ... FOR UPDATE so two simultaneous
+ * check-in attempts run serially: the second sees ATTENDED and is rejected
+ * (NFR-03).
+ */
+export async function checkInRegistration(
+  eventId: string,
+  registrationId: string,
+  organizerId: string
+): Promise<PublicRegistration> {
+  const prisma = getPrisma();
+
+  return prisma.$transaction(async (tx) => {
+    // Verify event exists and is owned by this organizer (BR-04, BR-05).
+    const event = await tx.event.findUnique({
+      where: { id: eventId },
+      select: { organizerId: true },
+    });
+
+    if (!event) {
+      throw ApiError.notFound("Event");
+    }
+
+    if (event.organizerId !== organizerId) {
+      throw ApiError.forbiddenOwnership();
+    }
+
+    // Lock the event row to serialize concurrent check-in attempts (NFR-03).
+    await tx.$queryRaw`SELECT id FROM events WHERE id = ${eventId} FOR UPDATE`;
+
+    // Verify the registration exists and belongs to this event.
+    const reg = await tx.registration.findUnique({
+      where: { id: registrationId },
+      select: { eventId: true, status: true },
+    });
+
+    if (!reg || reg.eventId !== eventId) {
+      throw ApiError.notFound("Registration");
+    }
+
+    assertCheckInEligible({ status: reg.status });
+
+    const updated = await tx.registration.update({
+      where: { id: registrationId },
+      data: {
+        status: RegistrationStatus.ATTENDED,
+        checkedInAt: new Date(),
+      },
+    });
+
+    return toPublicRegistration(updated);
+  });
+}

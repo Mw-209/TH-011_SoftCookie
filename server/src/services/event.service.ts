@@ -474,6 +474,8 @@ export interface EventRosterRegistration {
   eventId: string;
   status: RegistrationStatus;
   registeredAt: string;
+  cancelledAt: string | null;
+  checkedInAt: string | null;
   participant: {
     id: string;
     name: string;
@@ -559,6 +561,8 @@ export async function getEventRoster(
       eventId: r.eventId,
       status: r.status,
       registeredAt: r.registeredAt.toISOString(),
+      cancelledAt: r.cancelledAt?.toISOString() ?? null,
+      checkedInAt: r.checkedInAt?.toISOString() ?? null,
       participant: {
         id: r.participant.id,
         name: r.participant.name,

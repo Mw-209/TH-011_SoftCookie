@@ -2,16 +2,24 @@ import { useEffect, useState } from "react";
 import { Link, useParams } from "react-router-dom";
 import { useAuth } from "../auth/AuthContext";
 import { ApiClientError } from "../api/client";
-import { fetchEventRoster, type EventRosterData } from "../api/roster";
+import {
+  checkInRegistration,
+  fetchEventRoster,
+  type EventRosterData,
+  type RosterRegistration,
+  type RosterRegistrationStatus,
+} from "../api/roster";
 import { SKILL_CATEGORY_LABELS } from "../api/events";
 import { formatDateTime, formatEventDateRange, formatTimeRange } from "../lib/datetime";
 import MapPinIcon from "../components/MapPinIcon";
 
 function RosterStatusBadge({ status }: { status: string }) {
-  const isRegistered = status === "REGISTERED";
-  const palette = isRegistered
-    ? "bg-cookie-successBg text-cookie-successText"
-    : "bg-cookie-readonlyBg text-cookie-cocoa/60";
+  const palette =
+    status === "REGISTERED"
+      ? "bg-cookie-successBg text-cookie-successText"
+      : status === "ATTENDED"
+        ? "bg-cookie-successBg text-cookie-successText"
+        : "bg-cookie-warningBg text-cookie-warningText";
 
   return (
     <span
@@ -29,6 +37,9 @@ export default function OrganizerRosterPage() {
   const [isLoading, setIsLoading] = useState(true);
   const [isForbidden, setIsForbidden] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  // Separate action error so a failed check-in doesn't wipe the roster.
+  const [actionError, setActionError] = useState<string | null>(null);
+  const [checkingInId, setCheckingInId] = useState<string | null>(null);
 
   useEffect(() => {
     if (!id) return;
@@ -66,6 +77,49 @@ export default function OrganizerRosterPage() {
       active = false;
     };
   }, [id]);
+
+  async function handleCheckIn(reg: RosterRegistration) {
+    if (!id) return;
+    setActionError(null);
+    setCheckingInId(reg.id);
+
+    try {
+      const result = await checkInRegistration(id, reg.id);
+      setData((current) =>
+        current
+          ? {
+              ...current,
+              registrations: current.registrations.map((r) =>
+                r.id === reg.id ? { ...r, ...result.registration } : r
+              ),
+            }
+          : current
+      );
+    } catch (caught) {
+      setActionError(
+        caught instanceof ApiClientError
+          ? caught.message
+          : "Something went wrong. Please try again."
+      );
+    } finally {
+      setCheckingInId(null);
+    }
+  }
+
+  function renderCheckInButton(reg: RosterRegistration) {
+    if (reg.status !== "REGISTERED") return null;
+    const busy = checkingInId === reg.id;
+    return (
+      <button
+        type="button"
+        onClick={() => handleCheckIn(reg)}
+        disabled={busy}
+        className="min-h-[44px] whitespace-nowrap rounded bg-cookie-caramel px-3 py-1.5 text-xs font-medium text-white transition-colors hover:bg-cookie-amber disabled:cursor-not-allowed disabled:opacity-70"
+      >
+        {busy ? "Checking in..." : "Check In"}
+      </button>
+    );
+  }
 
   if ((user && user.role !== "ORGANIZER") || isForbidden) {
     return (
@@ -116,6 +170,15 @@ export default function OrganizerRosterPage() {
           className="rounded border border-cookie-errorText/30 bg-cookie-errorBg px-4 py-3 text-sm font-medium text-cookie-errorText"
         >
           {error}
+        </div>
+      )}
+
+      {actionError && (
+        <div
+          role="alert"
+          className="mb-4 rounded border border-cookie-errorText/30 bg-cookie-errorBg px-4 py-3 text-sm font-medium text-cookie-errorText"
+        >
+          {actionError}
         </div>
       )}
 
@@ -212,6 +275,9 @@ export default function OrganizerRosterPage() {
                         <th scope="col" className="px-4 py-3">
                           Registered Date/Time
                         </th>
+                        <th scope="col" className="px-4 py-3">
+                          <span className="sr-only">Actions</span>
+                        </th>
                       </tr>
                     </thead>
                     <tbody>
@@ -231,9 +297,17 @@ export default function OrganizerRosterPage() {
                           </td>
                           <td className="px-4 py-3">
                             <RosterStatusBadge status={reg.status} />
+                            {reg.checkedInAt && (
+                              <span className="mt-1 block text-xs text-cookie-cocoa/70">
+                                Checked in {formatDateTime(reg.checkedInAt)}
+                              </span>
+                            )}
                           </td>
                           <td className="px-4 py-3 text-xs text-cookie-cocoa/80">
                             {formatDateTime(reg.registeredAt)}
+                          </td>
+                          <td className="px-4 py-3">
+                            {renderCheckInButton(reg)}
                           </td>
                         </tr>
                       ))}
@@ -263,6 +337,14 @@ export default function OrganizerRosterPage() {
                       <p className="mt-3 border-t border-cookie-border pt-2 text-xs text-cookie-cocoa/70">
                         Registered: {formatDateTime(reg.registeredAt)}
                       </p>
+                      {reg.checkedInAt && (
+                        <p className="text-xs text-cookie-cocoa/70">
+                          Checked in: {formatDateTime(reg.checkedInAt)}
+                        </p>
+                      )}
+                      {renderCheckInButton(reg) && (
+                        <div className="mt-3">{renderCheckInButton(reg)}</div>
+                      )}
                     </li>
                   ))}
                 </ul>

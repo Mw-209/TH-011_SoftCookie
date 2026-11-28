@@ -241,6 +241,11 @@ export default function MyRegistrationsPage() {
                           Cancelled {formatDateTime(registration.cancelledAt)}
                         </span>
                       )}
+                      {registration.checkedInAt && (
+                        <span className="mt-1 block text-xs text-cookie-cocoa/70">
+                          Checked in {formatDateTime(registration.checkedInAt)}
+                        </span>
+                      )}
                     </td>
                     <td className="px-4 py-3 text-cookie-cocoa/80">
                       {formatDateTime(registration.registeredAt)}
@@ -300,6 +305,14 @@ export default function MyRegistrationsPage() {
                       <dt className="inline font-medium">Cancelled: </dt>
                       <dd className="inline">
                         {formatDateTime(registration.cancelledAt)}
+                      </dd>
+                    </div>
+                  )}
+                  {registration.checkedInAt && (
+                    <div>
+                      <dt className="inline font-medium">Checked in: </dt>
+                      <dd className="inline">
+                        {formatDateTime(registration.checkedInAt)}
                       </dd>
                     </div>
                   )}

@@ -1,7 +1,7 @@
 import { describe, it, expect, vi, afterEach, beforeEach } from "vitest";
 import { render, screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
-import { MemoryRouter } from "react-router-dom";
+import { MemoryRouter, Route, Routes } from "react-router-dom";
 import OrganizerRosterPage from "../src/pages/OrganizerRosterPage";
 import { AuthProvider } from "../src/auth/AuthContext";
 
@@ -80,11 +80,16 @@ const baseRoster = {
   ],
 };
 
-function renderRosterPage() {
+function renderRosterPage(eventId = "evt-1") {
   return render(
-    <MemoryRouter initialEntries={["/organizer/events/evt-1/registrations"]}>
+    <MemoryRouter initialEntries={[`/organizer/events/${eventId}/registrations`]}>
       <AuthProvider>
-        <OrganizerRosterPage />
+        <Routes>
+          <Route
+            path="/organizer/events/:id/registrations"
+            element={<OrganizerRosterPage />}
+          />
+        </Routes>
       </AuthProvider>
     </MemoryRouter>
   );

@@ -571,3 +571,138 @@ export async function getEventRoster(
     })),
   };
 }
+
+// ---------------------------------------------------------------------------
+// F-08: Attendance Reporting & Event Summaries (FR-11, BR-10)
+// ---------------------------------------------------------------------------
+
+export interface AttendanceMetricsInput {
+  capacity: number;
+  skillHours: number;
+  registeredCount: number;
+  attendedCount: number;
+  cancelledCount: number;
+}
+
+export interface AttendanceMetrics {
+  capacity: number;
+  registeredCount: number;
+  attendedCount: number;
+  cancelledCount: number;
+  activeRegistrationsCount: number;
+  remainingSeats: number;
+  attendanceRatePercent: number;
+  totalSkillHoursDelivered: number;
+}
+
+export interface EventSummaryPayload extends AttendanceMetrics {
+  eventId: string;
+  eventCode: string;
+  title: string;
+  skillCategory: SkillCategory;
+  skillHours: number;
+  organizerId: string;
+}
+
+/**
+ * Pure calculation of BR-10 attendance metrics:
+ * - attendanceRatePercent = ROUND((attendedCount / (registeredCount + attendedCount)) * 100, 2)
+ * - totalSkillHoursDelivered = attendedCount * event.skillHours
+ * Kept pure for unit testing (TEST-59 / UNIT-09).
+ */
+export function calculateAttendanceMetrics({
+  capacity,
+  skillHours,
+  registeredCount,
+  attendedCount,
+  cancelledCount,
+}: AttendanceMetricsInput): AttendanceMetrics {
+  const activeRegistrationsCount = registeredCount + attendedCount;
+  const remainingSeats = Math.max(0, capacity - activeRegistrationsCount);
+  const rateDenominator = registeredCount + attendedCount;
+  const attendanceRatePercent =
+    rateDenominator > 0
+      ? Math.round((attendedCount / rateDenominator) * 10000) / 100
+      : 0;
+  const totalSkillHoursDelivered = attendedCount * skillHours;
+
+  return {
+    capacity,
+    registeredCount,
+    attendedCount,
+    cancelledCount,
+    activeRegistrationsCount,
+    remainingSeats,
+    attendanceRatePercent,
+    totalSkillHoursDelivered,
+  };
+}
+
+/**
+ * Computes the server-authoritative attendance summary for an event (FR-11, BR-10).
+ * Enforces BR-05: only the owning organizer may inspect attendance metrics.
+ */
+export async function getEventSummary(
+  eventId: string,
+  organizerId: string
+): Promise<EventSummaryPayload> {
+  const prisma = getPrisma();
+  const event = await prisma.event.findUnique({
+    where: { id: eventId },
+    select: {
+      id: true,
+      eventCode: true,
+      title: true,
+      skillCategory: true,
+      skillHours: true,
+      capacity: true,
+      organizerId: true,
+    },
+  });
+
+  if (!event) {
+    throw ApiError.notFound("Event");
+  }
+
+  if (event.organizerId !== organizerId) {
+    throw ApiError.forbiddenOwnership();
+  }
+
+  const counts = await prisma.registration.groupBy({
+    by: ["status"],
+    where: { eventId },
+    _count: { _all: true },
+  });
+
+  let registeredCount = 0;
+  let attendedCount = 0;
+  let cancelledCount = 0;
+
+  for (const group of counts) {
+    if (group.status === RegistrationStatus.REGISTERED) {
+      registeredCount = group._count._all;
+    } else if (group.status === RegistrationStatus.ATTENDED) {
+      attendedCount = group._count._all;
+    } else if (group.status === RegistrationStatus.CANCELLED) {
+      cancelledCount = group._count._all;
+    }
+  }
+
+  const metrics = calculateAttendanceMetrics({
+    capacity: event.capacity,
+    skillHours: event.skillHours,
+    registeredCount,
+    attendedCount,
+    cancelledCount,
+  });
+
+  return {
+    eventId: event.id,
+    eventCode: event.eventCode,
+    title: event.title,
+    skillCategory: event.skillCategory,
+    skillHours: event.skillHours,
+    organizerId: event.organizerId,
+    ...metrics,
+  };
+}

@@ -9,7 +9,11 @@ import {
   type RosterRegistration,
   type RosterRegistrationStatus,
 } from "../api/roster";
-import { SKILL_CATEGORY_LABELS } from "../api/events";
+import {
+  SKILL_CATEGORY_LABELS,
+  fetchEventAttendanceSummary,
+  type EventAttendanceSummary,
+} from "../api/events";
 import { formatDateTime, formatEventDateRange, formatTimeRange } from "../lib/datetime";
 import MapPinIcon from "../components/MapPinIcon";
 
@@ -34,6 +38,7 @@ export default function OrganizerRosterPage() {
   const { id } = useParams<{ id: string }>();
   const { user } = useAuth();
   const [data, setData] = useState<EventRosterData | null>(null);
+  const [summary, setSummary] = useState<EventAttendanceSummary | null>(null);
   const [isLoading, setIsLoading] = useState(true);
   const [isForbidden, setIsForbidden] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -73,6 +78,15 @@ export default function OrganizerRosterPage() {
         if (active) setIsLoading(false);
       });
 
+    fetchEventAttendanceSummary(id)
+      .then((sum) => {
+        if (!active) return;
+        setSummary(sum);
+      })
+      .catch(() => {
+        // Fallback handled gracefully in view
+      });
+
     return () => {
       active = false;
     };
@@ -95,6 +109,7 @@ export default function OrganizerRosterPage() {
             }
           : current
       );
+      fetchEventAttendanceSummary(id).then(setSummary).catch(() => {});
     } catch (caught) {
       setActionError(
         caught instanceof ApiClientError
@@ -234,6 +249,58 @@ export default function OrganizerRosterPage() {
                 </dd>
               </div>
             </dl>
+          </section>
+
+          {/* F-08: Attendance Summary Metrics Card (FR-11, BR-10) */}
+          <section
+            aria-label="Attendance Summary"
+            className="mb-8 rounded-lg border border-cookie-border bg-cookie-surface p-6 shadow-sm sm:p-8"
+          >
+            <h2 className="mb-4 text-xl font-bold text-cookie-cocoa">
+              Attendance Summary
+            </h2>
+            <div className="grid gap-4 sm:grid-cols-2 md:grid-cols-4">
+              <div className="rounded border border-cookie-border bg-cookie-cream/40 p-4">
+                <span className="text-xs font-medium text-cookie-cocoa/70">
+                  Attendance Rate
+                </span>
+                <p className="mt-1 text-2xl font-bold text-cookie-caramel">
+                  {summary
+                    ? `${summary.attendanceRatePercent}%`
+                    : `${data.registrations.filter((r) => r.status === "REGISTERED" || r.status === "ATTENDED").length > 0 ? (Math.round((data.registrations.filter((r) => r.status === "ATTENDED").length / data.registrations.filter((r) => r.status === "REGISTERED" || r.status === "ATTENDED").length) * 10000) / 100) : 0}%`}
+                </p>
+              </div>
+              <div className="rounded border border-cookie-border bg-cookie-cream/40 p-4">
+                <span className="text-xs font-medium text-cookie-cocoa/70">
+                  Skill Hours Delivered
+                </span>
+                <p className="mt-1 text-2xl font-bold text-cookie-cocoa">
+                  {summary
+                    ? `${summary.totalSkillHoursDelivered} hrs`
+                    : `${data.registrations.filter((r) => r.status === "ATTENDED").length * data.event.skillHours} hrs`}
+                </p>
+              </div>
+              <div className="rounded border border-cookie-border bg-cookie-cream/40 p-4">
+                <span className="text-xs font-medium text-cookie-cocoa/70">
+                  Attended / Confirmed
+                </span>
+                <p className="mt-1 text-2xl font-bold text-cookie-cocoa">
+                  {summary
+                    ? `${summary.attendedCount} / ${summary.activeRegistrationsCount}`
+                    : `${data.registrations.filter((r) => r.status === "ATTENDED").length} / ${data.event.activeRegistrationsCount}`}
+                </p>
+              </div>
+              <div className="rounded border border-cookie-border bg-cookie-cream/40 p-4">
+                <span className="text-xs font-medium text-cookie-cocoa/70">
+                  Cancelled Seats
+                </span>
+                <p className="mt-1 text-2xl font-bold text-cookie-cocoa">
+                  {summary
+                    ? summary.cancelledCount
+                    : data.registrations.filter((r) => r.status === "CANCELLED").length}
+                </p>
+              </div>
+            </div>
           </section>
 
           {/* Participant Roster Section */}

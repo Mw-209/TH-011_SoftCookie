@@ -4,6 +4,7 @@ import {
   createEvent,
   getEventById,
   getEventRoster,
+  getEventSummary,
   listEvents,
   updateEvent,
   validateEventInput,
@@ -121,6 +122,23 @@ eventRouter.post(
         req.currentUser!.id
       );
       res.status(200).json({ data: { registration } });
+    } catch (error) {
+      next(error);
+    }
+  }
+);
+
+// GET /api/events/:id/summary — owning ORGANIZER only (F-08, FR-11, BR-04, BR-05, BR-10)
+eventRouter.get(
+  "/:id/summary",
+  requireRole("ORGANIZER"),
+  async (req: Request, res: Response, next: NextFunction) => {
+    try {
+      const summary = await getEventSummary(
+        req.params.id,
+        req.currentUser!.id
+      );
+      res.status(200).json({ data: { summary } });
     } catch (error) {
       next(error);
     }

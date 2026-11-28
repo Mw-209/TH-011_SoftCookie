@@ -87,3 +87,30 @@ export async function createEvent(
   });
   return data.event;
 }
+
+export interface EventAttendanceSummary {
+  eventId: string;
+  eventCode: string;
+  title: string;
+  skillCategory: SkillCategory;
+  skillHours: number;
+  organizerId: string;
+  capacity: number;
+  registeredCount: number;
+  attendedCount: number;
+  cancelledCount: number;
+  activeRegistrationsCount: number;
+  remainingSeats: number;
+  attendanceRatePercent: number;
+  totalSkillHoursDelivered: number;
+}
+
+/** GET /api/events/:id/summary (F-08, FR-11, BR-10). */
+export async function fetchEventAttendanceSummary(
+  id: string
+): Promise<EventAttendanceSummary> {
+  const data = await apiFetch<{ summary: EventAttendanceSummary }>(
+    `/api/events/${id}/summary`
+  );
+  return data.summary;
+}

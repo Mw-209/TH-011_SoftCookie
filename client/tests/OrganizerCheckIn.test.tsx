@@ -118,13 +118,13 @@ describe("TEST-57 [UI-10]: Organizer check-in UI (AC-34, FR-10, BR-09, NFR-05)",
       expect(screen.queryByRole("status")).not.toBeInTheDocument();
     });
 
-    // Should show exactly one Check-In button (for Alice — REGISTERED only).
+    // Should show Check-In buttons (1 for desktop table, 1 for mobile card — Alice REGISTERED only).
     const checkInButtons = screen.getAllByRole("button", { name: /check in/i });
-    expect(checkInButtons).toHaveLength(1);
+    expect(checkInButtons).toHaveLength(2);
 
     // ATTENDED and CANCELLED rows should NOT have a Check-In button.
-    expect(screen.getByText("ATTENDED")).toBeInTheDocument();
-    expect(screen.getByText("CANCELLED")).toBeInTheDocument();
+    expect(screen.getAllByText("ATTENDED").length).toBeGreaterThanOrEqual(1);
+    expect(screen.getAllByText("CANCELLED").length).toBeGreaterThanOrEqual(1);
   });
 
   it("clicking Check-In updates the row to ATTENDED with checkedInAt (AC-34)", async () => {
@@ -153,18 +153,18 @@ describe("TEST-57 [UI-10]: Organizer check-in UI (AC-34, FR-10, BR-09, NFR-05)",
     renderRosterPage();
 
     await waitFor(() => {
-      expect(screen.getByRole("button", { name: /check in/i })).toBeInTheDocument();
+      expect(screen.getAllByRole("button", { name: /check in/i })).toHaveLength(2);
     });
 
-    await user.click(screen.getByRole("button", { name: /check in/i }));
+    await user.click(screen.getAllByRole("button", { name: /check in/i })[0]);
 
-    // After check-in, the row should show ATTENDED (now there are 2 ATTENDED badges).
+    // After check-in, the row should show ATTENDED (2 for Bob + 2 for Alice = 4).
     await waitFor(() => {
-      expect(screen.getAllByText("ATTENDED")).toHaveLength(2);
+      expect(screen.getAllByText("ATTENDED")).toHaveLength(4);
     });
 
-    // The Check-In button for that row should be gone.
-    expect(screen.queryByRole("button", { name: /check in/i })).not.toBeInTheDocument();
+    // The Check-In buttons for that row should be gone.
+    expect(screen.queryAllByRole("button", { name: /check in/i })).toHaveLength(0);
   });
 
   it("displays an error banner when backend returns 409 (AC-34)", async () => {
@@ -193,10 +193,10 @@ describe("TEST-57 [UI-10]: Organizer check-in UI (AC-34, FR-10, BR-09, NFR-05)",
     renderRosterPage();
 
     await waitFor(() => {
-      expect(screen.getByRole("button", { name: /check in/i })).toBeInTheDocument();
+      expect(screen.getAllByRole("button", { name: /check in/i })).toHaveLength(2);
     });
 
-    await user.click(screen.getByRole("button", { name: /check in/i }));
+    await user.click(screen.getAllByRole("button", { name: /check in/i })[0]);
 
     await waitFor(() => {
       expect(screen.getByRole("alert")).toBeInTheDocument();

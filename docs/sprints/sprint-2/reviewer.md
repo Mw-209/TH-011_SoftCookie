@@ -14,7 +14,7 @@ Every pull request was opened by one of us and reviewed by the other, following 
 | [34](https://github.com/Mw-209/TH-011_SoftCookie/issues/34) | [40](https://github.com/Mw-209/TH-011_SoftCookie/pull/40) | `feature/34-f06-registration-cancellation` | Thitikan | Kusumas | Approved |
 | [35](https://github.com/Mw-209/TH-011_SoftCookie/issues/35) | [42](https://github.com/Mw-209/TH-011_SoftCookie/pull/42) | `feature/35-f07-participant-checkin` | Kusumas | Thitikan | Approved |
 | [36](https://github.com/Mw-209/TH-011_SoftCookie/issues/36) | [43](https://github.com/Mw-209/TH-011_SoftCookie/pull/43) | `feature/36-sprint3-f08-progress` | Kusumas | Thitikan | Approved |
-| [37](https://github.com/Mw-209/TH-011_SoftCookie/issues/37) | [47](https://github.com/Mw-209/TH-011_SoftCookie/pull/47) | `feature/37-deliverable2-release` | Kusumas | Thitikan | Pending Review |
+| [37](https://github.com/Mw-209/TH-011_SoftCookie/issues/37) | [47](https://github.com/Mw-209/TH-011_SoftCookie/pull/47) | `feature/37-deliverable2-release` | Kusumas | Thitikan | Approved |
 
 ---
 
@@ -69,7 +69,18 @@ Approved. Contracts were committed before code, the BR-10 formulas and access gu
 Kusumas's response :
 Thanks!!
 ```
+#### Issue 36 : [S2-5] Deliverable 2 Traceability, E2E Regression & GCP Candidate Release PR #47
+```
+Thitikan's review comment :
+Thanks! CI is green and the E2E suite looks solid. A few accuracy fixes before I approve
+1. reviewer.md: the #37 row links PR 45 (that's the Lab 6 fix). Please change it to PR 47.
 
+Kusumas's response :
+I've fixed it already!
+
+Thitikan's review comment :
+Approved. The PR link is fixed, CI is green, and the E2E suite and Deliverable 2 docs look good.
+```
 ---
 
 ## Team Contribution Summary

@@ -4,7 +4,7 @@
 **Project Theme:** Theme 3 — Event Registration and Attendance System  
 **Specialized Context:** University Skill-Building Event Registration and Attendance System  
 **Team Name:** TH-011_SoftCookie  
-**Document Version:** 2.0 (Deliverable 2 Candidate Release)  
+**Document Version:** 2.1 (Lab 7 CR-01 Maintenance Update — `BR-11`)  
 **Last Updated:** 2026-11-29  
 
 | Team Member | Student ID | GitHub Username | Role / Participation |
@@ -96,7 +96,7 @@ Each user account holds exactly one role (`PARTICIPANT` or `ORGANIZER`). The aut
 
 ## 5. Business Rules (BR)
 
-All Business Rules are numbered `BR-01` through `BR-10` and are enforced on the backend:
+All Business Rules are numbered `BR-01` through `BR-11` and are enforced on the backend:
 
 | BR ID | Rule Title | Testable Engineering Rule Specification | Target Sprint |
 | :--- | :--- | :--- | :---: |
@@ -110,6 +110,7 @@ All Business Rules are numbered `BR-01` through `BR-10` and are enforced on the 
 | **BR-08** | Cancellation Seat Release & Re-Registration Lifecycle | Only a registration in `REGISTERED` status can be cancelled by its owning `PARTICIPANT` (and only when $\text{NOW()} \le \text{registrationDeadline}$). Cancellation sets `status = 'CANCELLED'` and `cancelledAt = NOW()`, immediately freeing 1 seat. A participant with a `CANCELLED` registration may re-register for the same event if $\text{NOW()} \le \text{registrationDeadline}$ and $\text{remainingSeats} \ge 1$, transitioning the existing record back to `REGISTERED` with an updated `registeredAt` timestamp and `cancelledAt = null`. | Sprint 2 (`F-06`) |
 | **BR-09** | Valid Attendance Check-In State Transitions | Only an owning `ORGANIZER` may check in a participant, and only when the registration's current status is `REGISTERED` (transitioning to `ATTENDED` with `checkedInAt = NOW()`). Attempting to check in a `CANCELLED` registration or re-check in an already `ATTENDED` registration returns `409 Conflict` (`INVALID_STATE_TRANSITION`). A participant cannot cancel an `ATTENDED` registration (`409 Conflict`). | Sprint 2 (`F-07`) |
 | **BR-10** | Server-Authoritative Attendance Summary Metrics | All event attendance metrics (`capacity`, `registeredCount`, `cancelledCount`, `attendedCount`, `activeRegistrationsCount`, `remainingSeats`, `attendanceRatePercent`, `totalSkillHoursDelivered`) must be calculated by the backend from persisted database records. `attendanceRatePercent` equals $\text{ROUND}\left(\frac{\text{attendedCount}}{\text{registeredCount} + \text{attendedCount}} \times 100, 2\right)$ when $(\text{registeredCount} + \text{attendedCount}) > 0$, and $0$ otherwise. `totalSkillHoursDelivered` equals $\text{attendedCount} \times \text{event.skillHours}$. | Sprint 3 (`F-08`) |
+| **BR-11** | No Overlapping Active Event Schedules (Lab 7 `CR-01`) | A `PARTICIPANT` cannot hold active registrations (`status IN ('REGISTERED', 'ATTENDED')`) for two events whose schedules overlap. Two events overlap if and only if $\text{new.startAt} < \text{existing.endAt}$ and $\text{new.endAt} > \text{existing.startAt}$. Back-to-back events ($\text{new.startAt} = \text{existing.endAt}$ or $\text{new.endAt} = \text{existing.startAt}$) do not overlap. Conflicting new registrations and re-registrations of `CANCELLED` rows are rejected with `409 Conflict` (`SCHEDULE_CONFLICT`) reporting `details.conflictingEventCode` (earliest `startAt`, tie-breaker ascending `eventCode`), with no state persisted. | Lab 7 Maintenance (`F-03`, `F-06`) |
 
 ---
 
@@ -158,3 +159,4 @@ In accordance with CPE 334 Spec-Driven Development standards, every user-facing 
 | **DEC-05** | Organizer Ownership Scope | Can an Organizer view or manage events created by another Organizer? | No. While all authenticated users can view the public event catalog (`GET /api/events`), only the owning Organizer (`event.organizerId === currentUser.id`) can inspect an event's registration roster, modify its capacity/deadline, check in attendees, or view its attendance summary (**BR-05**). Non-owning organizers receive `403 Forbidden` (`FORBIDDEN_OWNERSHIP`). |
 | **DEC-06** | Atomic Concurrency Control for Last Seat | How does the backend prevent two concurrent requests from overbooking the final seat? | Inside `prisma.$transaction`, the backend executes `SELECT id, capacity FROM events WHERE id = $1 FOR UPDATE` to acquire a row-level lock on the target `Event` before counting active registrations and inserting the `Registration` (**BR-02**, **NFR-03**). |
 | **DEC-07** | Duplicate-Submission & Recoverable Error Handling in UI | What happens when a user double-clicks a submit button or when an API request fails? | Submit buttons immediately enter a disabled busy state (`"Submitting..."` / `"Registering..."`) while a request is in flight, preventing accidental duplicate submissions. If validation (`400`) or conflict/server failure (`409`/`500`) occurs, all user-entered form values are preserved on screen alongside clear field-level or banner feedback. |
+| **DEC-08** | Schedule Conflict Prevention, Deterministic Reporting & Existing Data (`CR-01`) | How are overlapping participant registrations handled, which conflicting event is reported when several overlap, and what happens to pre-existing data? | Active registrations (`REGISTERED` or `ATTENDED`) are checked for interval overlap ($\text{new.startAt} < \text{existing.endAt} \land \text{new.endAt} > \text{existing.startAt}$); exact back-to-back timestamps are allowed (**BR-11**). `CANCELLED` rows do not conflict, while re-registration checks **BR-11**. If several active registrations overlap, the backend reports the one with the earliest `startAt` (tie-breaker: ascending `eventCode`). The participant's `users` row is locked before the target `events` row (`FOR UPDATE`) to serialize concurrent registrations without deadlocks. Existing overlapping registrations created prior to `CR-01` are kept as-is (prospective enforcement, no DB migration). |

@@ -3,8 +3,8 @@
 **Course:** CPE 334 — Introduction to Software Engineering in the Age of AI Agents (Semester 1/2026)  
 **Project Theme:** Theme 3 — Event Registration and Attendance System (University Skill-Building Context)  
 **Team Name:** TH-011_SoftCookie  
-**Document Version:** 1.1 (Engineering Baseline — Aligned with CPE 334 SDD/TDD Conventions)  
-**Last Updated:** 2026-11-11  
+**Document Version:** 2.0 (Deliverable 2 Candidate Release)  
+**Last Updated:** 2026-11-29  
 
 ---
 
@@ -70,4 +70,5 @@ flowchart LR
 
 | Change ID | Date | Affected IDs | Description & Rationale | Status |
 | :--- | :--- | :--- | :--- | :--- |
-| *None* | 2026-11-11 | Baseline v1.1 | Initial product baseline established prior to Sprint 1 implementation. | Baseline Frozen |
+| *Baseline* | 2026-11-11 | Baseline v1.1 | Initial product baseline established prior to Sprint 1 implementation. | Baseline Frozen |
+| *D2-Rel* | 2026-11-29 | F-05, F-06, F-07, F-08 | Deliverable 2 Candidate Release: Sprint 2 core lifecycle verified (F-05, F-06, F-07) and Sprint 3 checkpoint progress verified (F-08 summary metrics). | Verified |

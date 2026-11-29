@@ -15,14 +15,45 @@
 
 ---
 
-## 🎯 Sprint 1 Delivery Overview
+## 🎯 Sprint Delivery Overview
 
-Sprint 1 delivers a verified, persistent vertical slice of the university event registration system:
+### Deliverable 1 (Sprint 1)
+Sprint 1 delivered a verified, persistent vertical slice of the university event registration system:
 - **F-01:** Session Authentication, Lifecycle & RBAC (`ORGANIZER` vs. `PARTICIPANT`).
 - **F-02:** Event Creation, Publication & Discovery (`EVT-2026-NNNN`, soonest-first sorting).
 - **F-03:** Concurrency-Safe Participant Registration with Atomic Capacity Locking (`SELECT ... FOR UPDATE`, `REG-2026-NNNN`).
 - **F-04:** Organizer Event Registration Roster Inspection with Strict Ownership Isolation (`BR-05`).
 - **Branding & UI:** SoftCookie Warm Bakery Theme with inlined custom cookie favicon and fully responsive desktop/tablet/mobile layouts.
+
+### Deliverable 2 (Sprint 2 & Sprint 3 Checkpoint)
+Deliverable 2 expands the domain lifecycle with complete event management, attendance recording, and cloud release readiness:
+- **F-05:** Registration Deadlines & Event Capacity Management (`PATCH /api/events/:id`, capacity floor `BR-07`, deadline cutoff `BR-06`).
+- **F-06:** Participant Registration Cancellation & Re-Registration (`POST /api/registrations/:id/cancel`, immediate seat release `BR-08`, re-registration support).
+- **F-07:** Participant Check-In & Attendance Recording (`POST /api/events/:id/registrations/:regId/check-in`, `REGISTERED` $\rightarrow$ `ATTENDED`, timestamp persistence `BR-09`).
+- **F-08 (Initial Progress - Deliverable 2 Checkpoint):** Server-Authoritative Attendance Summary Metrics (`GET /api/events/:id/summary`, `BR-10`, Attendance Summary card on Organizer Roster).
+- **Release Verification & E2E Regression:** Playwright lifecycle suite (`TEST-45`, `TEST-52`, `TEST-58` / `E2E-08`–`E2E-10`) verifying full integration across features.
+
+---
+
+## 📡 API Endpoints Summary
+
+| Method | Endpoint | Role | Feature / Business Rule |
+| :--- | :--- | :---: | :--- |
+| `POST` | `/api/auth/login` | Any | F-01: Authenticate with seeded credentials, set `HttpOnly` cookie |
+| `POST` | `/api/auth/logout` | Any | F-01: Invalidate server session |
+| `GET` | `/api/auth/me` | Any | F-01: Retrieve authenticated user profile and role |
+| `GET` | `/api/health`, `/api/ready` | Public | Foundation: Liveness and database connectivity probes |
+| `POST` | `/api/events` | `ORGANIZER` | F-02: Publish event (`EVT-2026-NNNN`, `BR-01`, `BR-04`) |
+| `GET` | `/api/events` | Authenticated | F-02: List published events sorted by start date |
+| `GET` | `/api/events/:id` | Authenticated | F-02: Event details with authoritative remaining seats |
+| `PATCH` | `/api/events/:id` | `ORGANIZER` (Owner) | F-05: Update capacity and deadline (`BR-06`, `BR-07`) |
+| `POST` | `/api/events/:id/registrations` | `PARTICIPANT` | F-03, F-06: Register / Re-register with row lock (`BR-02`, `BR-08`) |
+| `GET` | `/api/registrations/my` | `PARTICIPANT` | F-03: View owned registrations list (`BR-04`, `BR-05`) |
+| `GET` | `/api/registrations/:id` | `PARTICIPANT` (Owner) | F-03: View owned registration details (`BR-05`) |
+| `POST` | `/api/registrations/:id/cancel` | `PARTICIPANT` (Owner) | F-06: Cancel registration before deadline and release seat (`BR-06`, `BR-08`) |
+| `GET` | `/api/events/:id/registrations` | `ORGANIZER` (Owner) | F-04: View participant roster with attendance status (`BR-04`, `BR-05`) |
+| `POST` | `/api/events/:id/registrations/:regId/check-in` | `ORGANIZER` (Owner) | F-07: Record participant attendance check-in (`BR-09`) |
+| `GET` | `/api/events/:id/summary` | `ORGANIZER` (Owner) | F-08: Retrieve server-computed attendance summary metrics (`BR-10`) |
 
 ---
 
@@ -131,13 +162,17 @@ npx playwright test
 
 ---
 
-## 📚 Sprint Documentation
+## 📚 Project Documentation
 
 All sprint planning, contracts, test specifications, peer review records, and AI declarations are located in `docs/`:
 - [`docs/srs.md`](docs/srs.md) — Software Requirements Specification (Requirements & Business Rules).
 - [`docs/system-sds.md`](docs/system-sds.md) — Software Design Specification (Database, API, State Machine).
-- [`docs/traceability.md`](docs/traceability.md) — Requirements to Tests Traceability Matrix.
+- [`docs/traceability.md`](docs/traceability.md) — Requirements to Tests Traceability Matrix (Sprints 1–3).
 - [`docs/sprints/plan.md`](docs/sprints/plan.md) — Three-Sprint Roadmap & Branch Topology.
 - [`docs/sprints/sprint-1/README.md`](docs/sprints/sprint-1/README.md) — Sprint 1 Master Test Table & Acceptance Criteria.
-- [`docs/sprints/sprint-1/reviewer.md`](docs/sprints/sprint-1/reviewer.md) — Peer Review Log, PR Chain & Team Contribution Record.
-- [`docs/sprints/sprint-1/ai-use.md`](docs/sprints/sprint-1/ai-use.md) — AI Agent Declaration, Prompt Table & Engineering Reflection.
+- [`docs/sprints/sprint-1/reviewer.md`](docs/sprints/sprint-1/reviewer.md) — Sprint 1 Peer Review Log & Contribution Record.
+- [`docs/sprints/sprint-1/ai-use.md`](docs/sprints/sprint-1/ai-use.md) — Sprint 1 AI Agent Declaration & Reflection.
+- [`docs/sprints/sprint-2/README.md`](docs/sprints/sprint-2/README.md) — Sprint 2 Master Test Table (`TEST-39`–`TEST-58`) & Definition of Done.
+- [`docs/sprints/sprint-2/reviewer.md`](docs/sprints/sprint-2/reviewer.md) — Sprint 2 Peer Review Log & Contribution Record.
+- [`docs/sprints/sprint-2/ai-use.md`](docs/sprints/sprint-2/ai-use.md) — Sprint 2 AI Agent Declaration & Reflection.
+- [`docs/sprints/sprint-3/README.md`](docs/sprints/sprint-3/README.md) — Sprint 3 Roadmap, F-08 Contracts & Checkpoint Plan.

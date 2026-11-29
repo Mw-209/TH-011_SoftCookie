@@ -98,6 +98,102 @@ export function assertCancellationEligible({
   );
 }
 
+export interface ExistingScheduleEntry {
+  eventCode?: string;
+  startAt?: Date | string;
+  endAt?: Date | string;
+  status?: RegistrationStatus | "REGISTERED" | "ATTENDED" | "CANCELLED";
+  event?: {
+    id?: string;
+    eventCode: string;
+    startAt: Date | string;
+    endAt: Date | string;
+  };
+}
+
+export interface ConflictingScheduleInfo {
+  eventCode: string;
+  startAt: Date;
+  endAt: Date;
+}
+
+const ACTIVE_CONFLICT_STATUSES: ReadonlyArray<string> = [
+  RegistrationStatus.REGISTERED,
+  RegistrationStatus.ATTENDED,
+];
+
+/**
+ * Pure evaluation of BR-11 (Lab 7, CR-01 / Issue #50).
+ *
+ * Checks if target event interval overlaps with any active (REGISTERED or ATTENDED)
+ * registration held by the participant. CANCELLED registrations are ignored.
+ *
+ * Overlap rule: target.startAt < existing.endAt AND target.endAt > existing.startAt
+ * Back-to-back (target.startAt === existing.endAt or vice-versa) is NOT an overlap.
+ *
+ * Returns the conflicting event info with earliest startAt (tie-breaker: ascending eventCode),
+ * or null if no conflict.
+ */
+export function findScheduleConflict(
+  target: { startAt: Date | string; endAt: Date | string },
+  existing: ExistingScheduleEntry[]
+): ConflictingScheduleInfo | null {
+  const targetStart = new Date(target.startAt).getTime();
+  const targetEnd = new Date(target.endAt).getTime();
+
+  const candidates: ConflictingScheduleInfo[] = [];
+
+  for (const entry of existing) {
+    // Resolve eventCode / startAt / endAt from either flat or nested (event) form
+    const entryCode = entry.eventCode ?? entry.event?.eventCode;
+    const entryStart = entry.startAt ?? entry.event?.startAt;
+    const entryEnd = entry.endAt ?? entry.event?.endAt;
+    const entryStatus = entry.status;
+
+    if (!entryCode || entryStart == null || entryEnd == null || !entryStatus) continue;
+
+    // Skip non-active statuses (CANCELLED does not conflict)
+    if (!ACTIVE_CONFLICT_STATUSES.includes(entryStatus as string)) continue;
+
+    const existingStart = new Date(entryStart).getTime();
+    const existingEnd = new Date(entryEnd).getTime();
+
+    // Overlap: target.startAt < existing.endAt AND target.endAt > existing.startAt
+    if (targetStart < existingEnd && targetEnd > existingStart) {
+      candidates.push({
+        eventCode: entryCode,
+        startAt: new Date(entryStart),
+        endAt: new Date(entryEnd),
+      });
+    }
+  }
+
+  if (candidates.length === 0) return null;
+
+  // Deterministic tie-breaking: earliest startAt, then ascending eventCode
+  candidates.sort((a, b) => {
+    const timeDiff = a.startAt.getTime() - b.startAt.getTime();
+    if (timeDiff !== 0) return timeDiff;
+    return a.eventCode.localeCompare(b.eventCode);
+  });
+
+  return candidates[0];
+}
+
+/**
+ * Throws 409 SCHEDULE_CONFLICT if target interval overlaps any active registration.
+ * Uses findScheduleConflict internally.
+ */
+export function assertNoScheduleConflict(
+  target: { startAt: Date | string; endAt: Date | string },
+  existing: ExistingScheduleEntry[]
+): void {
+  const conflict = findScheduleConflict(target, existing);
+  if (conflict !== null) {
+    throw ApiError.scheduleConflict(conflict.eventCode);
+  }
+}
+
 export interface PublicRegistration {
   id: string;
   registrationNumber: string;
@@ -212,14 +308,15 @@ export interface RegistrationResult {
 /**
  * Claims a seat for the participant.
  *
- * The event row is locked with SELECT ... FOR UPDATE before the active seats
- * are counted (SDS decision DB-02). Without the lock, two requests for the last
- * seat both read "one seat free" and both insert, overbooking the event and
- * breaking BR-02. With it, the second transaction waits, then re-counts and is
- * rejected with EVENT_FULL.
+ * Lock acquisition order (DB-04, CR-01 / Issue #50):
+ *   1. Participant `users` row (FOR UPDATE) — serialises concurrent registrations by the
+ *      same participant for overlapping events, preventing two simultaneous requests from
+ *      both passing the schedule-conflict check and creating two conflicting rows.
+ *   2. Target `events` row (FOR UPDATE) — serialises last-seat competition (DB-02).
+ * Acquiring locks in this strict DAG order prevents circular-wait deadlocks.
  *
- * Locking the parent event also keeps contention scoped to that one event:
- * registrations for other events proceed in parallel.
+ * Error precedence preserved per F-03 §11.1 and CR-01:
+ *   401 → 403 → 404 → DEADLINE_PASSED → DUPLICATE_REGISTRATION → EVENT_FULL → SCHEDULE_CONFLICT
  */
 export async function registerForEvent(
   participantId: string,
@@ -231,20 +328,27 @@ export async function registerForEvent(
   for (let attempt = 1; attempt <= MAX_NUMBER_ATTEMPTS; attempt += 1) {
     try {
       return await prisma.$transaction(async (tx) => {
+        // DB-04 (CR-01): lock the participant's users row FIRST to prevent
+        // circular-wait deadlocks when two requests for overlapping events run
+        // concurrently for the same participant.
+        await tx.$queryRaw`
+          SELECT id FROM users WHERE id = ${participantId} FOR UPDATE
+        `;
+
         // Prisma has no API for row locks, so this one statement is raw SQL.
         // No ::uuid cast: Prisma maps String @id to a text column, and casting
         // the parameter makes Postgres reject the comparison as text = uuid.
         const locked = await tx.$queryRaw<
-          Array<{ id: string; capacity: number; registrationDeadline: Date }>
+          Array<{ id: string; capacity: number; registrationDeadline: Date; startAt: Date; endAt: Date }>
         >`
-          SELECT id, capacity, "registrationDeadline" FROM events WHERE id = ${eventId} FOR UPDATE
+          SELECT id, capacity, "registrationDeadline", "startAt", "endAt" FROM events WHERE id = ${eventId} FOR UPDATE
         `;
 
         if (locked.length === 0) {
           throw ApiError.notFound("Event");
         }
 
-        const { capacity, registrationDeadline } = locked[0];
+        const { capacity, registrationDeadline, startAt: eventStart, endAt: eventEnd } = locked[0];
 
         // BR-06, checked before seats (F-05 3.2): once the window has closed
         // nobody may register, whether or not a seat is free. Read under the
@@ -269,6 +373,33 @@ export async function registerForEvent(
           activeCount,
           existingStatus: existing?.status ?? null,
         });
+
+        // BR-11 (CR-01, Lab 7 / Issue #50): check schedule conflict AFTER
+        // duplicate/full checks (lower precedence) but under the participant
+        // row lock so concurrent overlapping requests serialize.
+        // Fetch all OTHER active registrations for this participant (excluding current eventId).
+        const otherActiveRegs = await tx.registration.findMany({
+          where: {
+            participantId,
+            eventId: { not: eventId },
+            status: { in: [...ACTIVE_REGISTRATION_STATUSES] },
+          },
+          select: {
+            status: true,
+            event: {
+              select: {
+                eventCode: true,
+                startAt: true,
+                endAt: true,
+              },
+            },
+          },
+        });
+
+        assertNoScheduleConflict(
+          { startAt: eventStart, endAt: eventEnd },
+          otherActiveRegs
+        );
 
         const remainingSeats = calculateRemainingSeats(
           Number(capacity),

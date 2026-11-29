@@ -12,6 +12,7 @@ export type ApiErrorCode =
   | "DUPLICATE_REGISTRATION"
   | "EVENT_FULL"
   | "DEADLINE_PASSED"
+  | "SCHEDULE_CONFLICT"
   | "CAPACITY_BELOW_ACTIVE_COUNT"
   | "INVALID_STATE_TRANSITION"
   | "NOT_FOUND"
@@ -95,6 +96,16 @@ export class ApiError extends Error {
     message = "The registration deadline for this event has passed."
   ) {
     return new ApiError(409, "DEADLINE_PASSED", message);
+  }
+
+  /** BR-11 (Lab 7, CR-01 / Issue #50). */
+  static scheduleConflict(conflictingEventCode: string) {
+    return new ApiError(
+      409,
+      "SCHEDULE_CONFLICT",
+      `Schedule conflict: this event overlaps with your active registration for ${conflictingEventCode}.`,
+      { conflictingEventCode }
+    );
   }
 
   /** BR-07 (Sprint 2, F-05). */

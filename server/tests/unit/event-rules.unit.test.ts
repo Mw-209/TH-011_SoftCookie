@@ -241,3 +241,38 @@ describe("TEST-11 [UNIT-03]: Event domain validation (BR-01)", () => {
     expect(result.organizerId).toBeUndefined();
   });
 });
+
+describe("TH050-UAT-01 regression (#44): description is trimmed before validation (BR-01, AC-07)", () => {
+  it("rejects a whitespace-only description as required", () => {
+    const error = expectValidationError(
+      validPayload({ description: " ".repeat(12) }),
+      ["description"]
+    );
+    expect(error.details?.description).toBe("Description is required.");
+  });
+
+  it("rejects a description of only tabs and newlines as required", () => {
+    const error = expectValidationError(
+      validPayload({ description: "\t\n      \n\t  " }),
+      ["description"]
+    );
+    expect(error.details?.description).toBe("Description is required.");
+  });
+
+  it("rejects a description that is under 10 characters once trimmed", () => {
+    const error = expectValidationError(
+      validPayload({ description: "    short    " }),
+      ["description"]
+    );
+    expect(error.details?.description).toBe(
+      "Description must be between 10 and 2000 characters."
+    );
+  });
+
+  it("accepts a 2000-character description padded with whitespace", () => {
+    const result = validateEventInput(
+      validPayload({ description: `  ${"x".repeat(2000)}  ` })
+    );
+    expect(result.description).toBe("x".repeat(2000));
+  });
+});

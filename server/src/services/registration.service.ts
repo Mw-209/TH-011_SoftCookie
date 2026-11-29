@@ -98,6 +98,48 @@ export function assertCancellationEligible({
   );
 }
 
+export interface ExistingScheduleEntry {
+  eventCode?: string;
+  startAt?: Date | string;
+  endAt?: Date | string;
+  status?: RegistrationStatus | "REGISTERED" | "ATTENDED" | "CANCELLED";
+  event?: {
+    id?: string;
+    eventCode: string;
+    startAt: Date | string;
+    endAt: Date | string;
+  };
+}
+
+export interface ConflictingScheduleInfo {
+  eventCode: string;
+  startAt: Date;
+  endAt: Date;
+}
+
+/**
+ * Pure evaluation of BR-11 (Lab 7, CR-01 / Issue #50).
+ * Checks if target event interval overlaps with any active registrations held by the participant.
+ * In RED phase: stub returns null.
+ */
+export function findScheduleConflict(
+  _target: { startAt: Date | string; endAt: Date | string },
+  _existing: ExistingScheduleEntry[]
+): ConflictingScheduleInfo | null {
+  return null;
+}
+
+/**
+ * Throws 409 SCHEDULE_CONFLICT if target interval overlaps any active registration.
+ * In RED phase: stub does nothing.
+ */
+export function assertNoScheduleConflict(
+  _target: { startAt: Date | string; endAt: Date | string },
+  _existing: ExistingScheduleEntry[]
+): void {
+  // RED phase stub: no-op
+}
+
 export interface PublicRegistration {
   id: string;
   registrationNumber: string;

@@ -14,7 +14,7 @@ Every pull request was opened by one of us and reviewed by the other, following 
 | [34](https://github.com/Mw-209/TH-011_SoftCookie/issues/34) | [40](https://github.com/Mw-209/TH-011_SoftCookie/pull/40) | `feature/34-f06-registration-cancellation` | Thitikan | Kusumas | Approved |
 | [35](https://github.com/Mw-209/TH-011_SoftCookie/issues/35) | [42](https://github.com/Mw-209/TH-011_SoftCookie/pull/42) | `feature/35-f07-participant-checkin` | Kusumas | Thitikan | Approved |
 | [36](https://github.com/Mw-209/TH-011_SoftCookie/issues/36) | [43](https://github.com/Mw-209/TH-011_SoftCookie/pull/43) | `feature/36-sprint3-f08-progress` | Kusumas | Thitikan | Approved |
-| [37](https://github.com/Mw-209/TH-011_SoftCookie/issues/37) | [45](https://github.com/Mw-209/TH-011_SoftCookie/pull/45) | `feature/37-deliverable2-release` | Kusumas | Thitikan | Approved |
+| [37](https://github.com/Mw-209/TH-011_SoftCookie/issues/37) | [47](https://github.com/Mw-209/TH-011_SoftCookie/pull/47) | `feature/37-deliverable2-release` | Kusumas | Thitikan | Pending Review |
 
 ---
 

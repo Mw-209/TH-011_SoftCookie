@@ -2,10 +2,10 @@
 
 **Sprint:** Sprint 2 (`feature/34-f06-registration-cancellation` (Issue #34))  
 **Feature ID:** `F-06`  
-**Linked Requirements:** `FR-09`, `BR-02`, `BR-03`, `BR-04`, `BR-05`, `BR-06`, `BR-08`, `NFR-02`, `NFR-03`  
+**Linked Requirements:** `FR-09`, `BR-02`, `BR-03`, `BR-04`, `BR-05`, `BR-06`, `BR-08`, `BR-11` *(Lab 7 CR-01)*, `NFR-02`, `NFR-03`  
 **Dependencies:** `F-03` (Event Registration), `F-05` (Deadline Enforcement)  
-**Contract Version:** 1.0 (Pre-Implementation Specification)  
-**Last Updated:** 2026-11-28  
+**Contract Version:** 1.1 (Updated for Lab 7 `CR-01` — Issue `#50`)  
+**Last Updated:** 2026-11-29  
 
 ---
 
@@ -67,11 +67,12 @@ Allow an owning `PARTICIPANT` to cancel their active `REGISTERED` registration b
 * **Errors:** `401 UNAUTHENTICATED` | `403 FORBIDDEN_ROLE` | `403 FORBIDDEN_OWNERSHIP` | `404 NOT_FOUND` | `409 DEADLINE_PASSED` | `409 INVALID_STATE_TRANSITION`.
 
 #### `POST /api/events/:id/registrations` *(Re-Registration Extension to F-03)*
-* Inside `SELECT ... FOR UPDATE` transaction:
+* Inside `SELECT ... FOR UPDATE` transaction (locking participant `users` row before target `events` row per `DB-04`):
   1. Check `BR-06` (`NOW() <= event.registrationDeadline`) $\rightarrow$ else `409 DEADLINE_PASSED`.
   2. If `existing.status` is `REGISTERED` or `ATTENDED` $\rightarrow$ `409 DUPLICATE_REGISTRATION` (`BR-03`).
   3. Check `BR-02` (`activeCount < capacity`) $\rightarrow$ else `409 EVENT_FULL`.
-  4. If `existing?.status === 'CANCELLED'`, update that row (`status: 'REGISTERED'`, `cancelledAt: null`, `registeredAt: new Date()`) and return `201 Created` with `{ registration, remainingSeats }`.
+  4. **Lab 7 `CR-01` (`BR-11`, `AC-42`, `AC-43`):** Check that no other active (`REGISTERED` or `ATTENDED`) registration held by the participant overlaps the target event's `[startAt, endAt)` schedule $\rightarrow$ else `409 SCHEDULE_CONFLICT` with `details.conflictingEventCode` (leaving the `CANCELLED` row unchanged). `CANCELLED` registrations are never counted as conflicting.
+  5. If `existing?.status === 'CANCELLED'`, update that row (`status: 'REGISTERED'`, `cancelledAt: null`, `registeredAt: new Date()`) and return `201 Created` with `{ registration, remainingSeats }`.
 
 * **Additive Response Field:** `GET /api/registrations/my` and `GET /api/registrations/:id` add `event.registrationDeadline: string` (ISO 8601) to the embedded event (Sprint 1 response selects only `id`, `eventCode`, `title`, `skillCategory`, `skillHours`, `location`, `startAt`, `endAt`). This lets the UI decide whether to show **Cancel Registration** without an extra request; the backend still enforces `BR-06`.
 

@@ -2,10 +2,10 @@
 
 **Sprint:** Sprint 1 (Issue #5 — `feature/5-f03-event-registration`)  
 **Feature ID:** `F-03`  
-**Linked Requirements:** `FR-04`, `FR-05`, `BR-01`, `BR-02`, `BR-03`, `BR-04`, `BR-05`, `NFR-02`, `NFR-03`, `NFR-04`, `NFR-05`  
+**Linked Requirements:** `FR-04`, `FR-05`, `BR-01`, `BR-02`, `BR-03`, `BR-04`, `BR-05`, `BR-11` *(Lab 7 CR-01)*, `NFR-02`, `NFR-03`, `NFR-04`, `NFR-05`  
 **Dependencies:** `F-01` (Auth & RBAC), `F-02` (Event Creation & Discovery)  
-**Contract Version:** 1.1 (Pre-Implementation Specification — CPE 334 SDD/TDD Format)  
-**Last Updated:** 2026-11-11  
+**Contract Version:** 1.2 (Lab 7 `CR-01` Maintenance Addendum — Issue `#50`)  
+**Last Updated:** 2026-11-29  
 
 ---
 
@@ -119,3 +119,54 @@ Participants must be able to claim a seat in an open workshop, receive an offici
 - [x] `POST /api/events/:id/registrations`, `GET /api/registrations/my`, `GET /api/registrations/:id`, and UI screens (`/events/:id`, `/my-registrations`) implemented.
 - [x] All planned automated tests (`TEST-20`–`TEST-31`) passing.
 - [x] Peer-reviewed PR merged into `sprint1-staging`.
+
+---
+
+## 11. Lab 7 Maintenance Addendum — `CR-01`: Schedule Conflict Prevention (Issue `#50`, `BR-11`)
+
+* **Impact Analysis Reference:** [`docs/labs/lab-07/cr-01-impact-analysis.md`](../../labs/lab-07/cr-01-impact-analysis.md)
+* **Change Summary:** Extends `POST /api/events/:id/registrations` (for both new registrations and re-registrations of `CANCELLED` rows per `F-06`) to reject registrations whose event schedule overlaps any active (`REGISTERED` or `ATTENDED`) registration already held by the authenticated `PARTICIPANT`.
+
+### 11.1 Updated Backend Behavior, Locking & Error Contract (`POST /api/events/:id/registrations`)
+* **Overlap Formula (`BR-11`):** Two events overlap if and only if `target.startAt < existing.endAt` **and** `target.endAt > existing.startAt`. Back-to-back events (`target.startAt === existing.endAt` or `target.endAt === existing.startAt`) do **not** overlap.
+* **Active Status Filter:** Only `REGISTERED` and `ATTENDED` registrations count toward conflicts (`CANCELLED` rows are ignored).
+* **Deterministic Conflict Selection:** When multiple active registrations overlap, the conflicting event with the **earliest `startAt`** is reported (tie-breaker: ascending `eventCode`).
+* **Concurrency & Deadlock Prevention (`DB-04`):** Inside `prisma.$transaction`, `registerForEvent` locks the participant's `users` row (`SELECT id FROM users WHERE id = $1 FOR UPDATE`) **before** locking the target `events` row (`SELECT id, capacity, "registrationDeadline", "startAt", "endAt" FROM events WHERE id = $2 FOR UPDATE`). This serializes simultaneous registrations by the same participant for overlapping events without risking circular deadlocks.
+* **Preserved Error Precedence:** `401 UNAUTHENTICATED` $\rightarrow$ `403 FORBIDDEN_ROLE` $\rightarrow$ `404 NOT_FOUND` $\rightarrow$ `409 DEADLINE_PASSED` (`BR-06`) $\rightarrow$ `409 DUPLICATE_REGISTRATION` (`BR-03`) $\rightarrow$ `409 EVENT_FULL` (`BR-02`) $\rightarrow$ **`409 SCHEDULE_CONFLICT` (`BR-11`)**.
+* **New Error Response (`409 Conflict`):**
+  ```json
+  {
+    "error": {
+      "code": "SCHEDULE_CONFLICT",
+      "message": "Schedule conflict: this event overlaps with your active registration for EVT-2026-0001.",
+      "details": {
+        "conflictingEventCode": "EVT-2026-0001"
+      }
+    }
+  }
+  ```
+* **Existing Data & Migration:** Prospective only; pre-existing overlapping registrations remain untouched, and no Prisma schema migration is required.
+
+### 11.2 Updated UI Specification (`/events/:id` — `RegistrationPanel`)
+* When `POST /api/events/:id/registrations` returns `409 SCHEDULE_CONFLICT`, `RegistrationPanel` renders a red error alert (`role="alert"`) displaying the server message containing the conflicting `eventCode`, includes a `"Review in My Registrations"` link to `/my-registrations`, and keeps the `"Register for Event"` (or `"Re-Register for Event"`) button available (`AC-45`).
+
+### 11.3 Additional Acceptance Criteria (`AC-40`–`AC-45`)
+
+| AC ID | Given–When–Then Acceptance Criterion | Linked Reqs |
+| :--- | :--- | :--- |
+| **AC-40** | **Given** an authenticated `PARTICIPANT` holds no active registration overlapping the target event, **when** they submit `POST /api/events/:id/registrations`, **then** the system returns `201 Created`. **Boundary:** Back-to-back events (`new.startAt === existing.endAt` or `new.endAt === existing.startAt`) are accepted. | `FR-04`, `BR-11` |
+| **AC-41** | **Given** an authenticated `PARTICIPANT` holds an active registration (`REGISTERED` or `ATTENDED`) overlapping the target event (**boundary:** 1 minute of overlap), **when** they submit `POST /api/events/:id/registrations`, **then** the system returns `409 Conflict` (`code: "SCHEDULE_CONFLICT"`, `details.conflictingEventCode`); no registration is created or reactivated and `remainingSeats` is unchanged. If several registrations overlap, `details.conflictingEventCode` is the one with the earliest `startAt` (tie-breaker: ascending `eventCode`). | `FR-04`, `BR-11` |
+| **AC-42** | **Given** a participant's overlapping registration is `CANCELLED`, **when** they register for the other event (or after cancelling the conflicting registration), **then** `CANCELLED` rows are ignored and `201 Created` is returned. | `FR-04`, `FR-09`, `BR-08`, `BR-11` |
+| **AC-43** | **Given** a participant holds a `CANCELLED` registration for Event A and an active registration for an overlapping Event B, **when** they attempt to re-register for Event A (`F-06`), **then** the backend rejects reactivation with `409 Conflict` (`SCHEDULE_CONFLICT`) and leaves Event A `CANCELLED`. | `FR-09`, `BR-08`, `BR-11` |
+| **AC-44** | **Given** the same `PARTICIPANT` submits two simultaneous `POST /api/events/:id/registrations` requests for two overlapping events, **when** both execute concurrently, **then** at most one succeeds (`201 Created`) and the other receives `409 Conflict` (`SCHEDULE_CONFLICT`). | `BR-11`, `NFR-03` |
+| **AC-45** | **Given** `POST /api/events/:id/registrations` returns `409 SCHEDULE_CONFLICT` with a message containing the conflicting event code, **when** displayed on `/events/:id`, **then** `RegistrationPanel` renders the server conflict message (including the conflicting event code) with a `"Review in My Registrations"` link, and the Register button remains available. | `FR-04`, `BR-11`, `NFR-05` |
+
+### 11.4 Additional Automated Tests (STS for Lab 7 `CR-01`)
+
+| Test ID | Type ID & Level | Requirement / AC | What It Tests (Precondition & Action) | Expected Result | Automated Test File | Final Status |
+| :--- | :---: | :---: | :--- | :--- | :--- | :---: |
+| **TEST-66** | `UNIT-11` (Unit) | `AC-40`, `AC-41`, `AC-42`, `BR-11` | Pure schedule overlap evaluator (`findScheduleConflict` / `assertNoScheduleConflict`): partial overlap, 1-minute boundary overlap, contained interval, exact back-to-back (`endA === startB` & `startA === endB`), `ATTENDED` active, `CANCELLED` ignored, deterministic earliest `startAt` + ascending `eventCode` tie-breaker. | Allows non-overlapping & back-to-back intervals; throws `409 SCHEDULE_CONFLICT` with deterministic `details.conflictingEventCode` on overlaps. | `server/tests/unit/schedule-conflict.unit.test.ts` | Planned (Lab 7) |
+| **TEST-67** | `API-34` (API) | `AC-40`, `AC-41`, `BR-11` | `POST /api/events/:id/registrations` for non-overlapping, back-to-back (`201`), 1-minute overlap (`409 SCHEDULE_CONFLICT` + `details.conflictingEventCode`, `remainingSeats` unchanged), `ATTENDED` overlap, multiple-overlap earliest-`startAt` determinism, and error precedence (`401`/`403`/`404`/`DEADLINE_PASSED`/`DUPLICATE_REGISTRATION`/`EVENT_FULL` before `SCHEDULE_CONFLICT`). | Returns exact expected status codes, `details.conflictingEventCode`, and leaves DB & seat counts unchanged on rejection. | `server/tests/api/schedule-conflict.api.test.ts` | Planned (Lab 7) |
+| **TEST-68** | `API-35` (API) | `AC-42`, `AC-43`, `BR-08`, `BR-11` | Cancel conflicting registration then register for overlapping event (`201`); also attempt re-registration of `CANCELLED` Event A while actively registered in overlapping Event B (`409 SCHEDULE_CONFLICT`, Event A stays `CANCELLED`). | `CANCELLED` rows do not block registration; re-registration enforces `BR-11` identically to new registrations. | `server/tests/api/schedule-conflict.api.test.ts` | Planned (Lab 7) |
+| **TEST-69** | `API-36` (API - Concurrency) | `AC-44`, `BR-11`, `NFR-03` | Same participant sends two parallel `POST /api/events/:id/registrations` requests (`Promise.all`) for two overlapping events. | Strictly one `201 Created` and one `409 Conflict` (`SCHEDULE_CONFLICT`); DB contains exactly one active registration for the participant. | `server/tests/api/schedule-conflict.api.test.ts` | Planned (Lab 7) |
+| **TEST-70** | `UI-13` (UI) | `AC-45`, `BR-11` | Render `RegistrationPanel` on `/events/:id` and simulate `409 SCHEDULE_CONFLICT` with `details.conflictingEventCode`. | Displays `role="alert"` with server message naming the conflicting event code, renders `"Review in My Registrations"` link, and keeps Register button enabled. | `client/tests/ScheduleConflict.test.tsx` | Planned (Lab 7) |

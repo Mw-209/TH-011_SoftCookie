@@ -3,7 +3,7 @@
 **Course:** CPE 334 — Introduction to Software Engineering in the Age of AI Agents (Semester 1/2026)  
 **Project Theme:** Theme 3 — Event Registration and Attendance System (University Skill-Building Context)  
 **Team Name:** TH-011_SoftCookie  
-**Document Version:** 2.0 (Deliverable 2 Candidate Release)  
+**Document Version:** 2.1 (Lab 7 `CR-01` Maintenance Update — `DB-04` & `BR-11`)  
 **Last Updated:** 2026-11-29  
 
 ---
@@ -11,7 +11,7 @@
 ## 1. Architecture and Technology Stack
 
 ### 1.1 Architectural Style: Three-Layer Modular Client–Server Monorepo
-The system uses a **Three-Layer Modular Client–Server** architecture (`React 18 + Vite UI in client/` $\rightarrow$ `Express REST API & Domain Service Layer in server/` $\rightarrow$ `Prisma ORM & PostgreSQL DB`), matching the Labs 1–4 course stack. This provides clear separation between frontend and backend codebases, clean separation between HTTP transport and domain business rules (`BR-01`–`BR-10`), and single-container or multi-container Docker packaging for GCP deployment in Lab 5.
+The system uses a **Three-Layer Modular Client–Server** architecture (`React 18 + Vite UI in client/` $\rightarrow$ `Express REST API & Domain Service Layer in server/` $\rightarrow$ `Prisma ORM & PostgreSQL DB`), matching the Labs 1–4 course stack. This provides clear separation between frontend and backend codebases, clean separation between HTTP transport and domain business rules (`BR-01`–`BR-11`), and single-container or multi-container Docker packaging for GCP deployment in Lab 5.
 
 ```mermaid
 flowchart TB
@@ -22,7 +22,7 @@ flowchart TB
     subgraph Server["Application & API Layer (server/ — Express + Node.js Runtime)"]
         API["Express REST Route Handlers (/api/*)<br/>Input Trimming, Validation & Safe Error Mapping"]
         AUTH["Auth & Authorization Middleware<br/>(Session Verification, Role & Ownership Checks)"]
-        DOM["Domain Service Layer<br/>(AuthService, EventService, RegistrationService)<br/>Enforces Business Rules BR-01 to BR-10"]
+        DOM["Domain Service Layer<br/>(AuthService, EventService, RegistrationService)<br/>Enforces Business Rules BR-01 to BR-11"]
         DAL["Data Access Layer (Prisma Client)<br/>Interactive ACID Transactions & Row Locking"]
     end
 
@@ -42,7 +42,7 @@ flowchart TB
 | Area | Selected Technology | Engineering Justification & Responsibilities |
 | :--- | :--- | :--- |
 | **Frontend / UI** | **React 18, Vite, TypeScript, Tailwind CSS (`client/`)** | Consistent with Labs 1–4 stack; delivers responsive layouts (`Desktop >= 992px`, `Tablet 768–991px`, `Mobile < 768px`), reusable SoftCookie Warm Bakery components, distinct editable vs. read-only fields, and field-level validation feedback. |
-| **Backend / API & Domain Layer** | **Express + TypeScript (`server/src/routes/*.ts`, `server/src/services/*.ts`)** | Separates HTTP request/response handling from pure domain logic so business rules (`BR-01`–`BR-10`) can be unit-tested in isolation and integration-tested end-to-end with Supertest. |
+| **Backend / API & Domain Layer** | **Express + TypeScript (`server/src/routes/*.ts`, `server/src/services/*.ts`)** | Separates HTTP request/response handling from pure domain logic so business rules (`BR-01`–`BR-11`) can be unit-tested in isolation and integration-tested end-to-end with Supertest. |
 | **Database & ORM** | **PostgreSQL 16 + Prisma ORM (`prisma migrate` & `prisma db seed`)** | Provides relational constraints, foreign keys, composite uniqueness, and row-level locking (`SELECT ... FOR UPDATE`) inside interactive transactions (`NFR-03`). |
 | **Authentication & Security** | **PostgreSQL-backed Sessions (`sessions` table) + `HttpOnly` Cookies + `bcryptjs`** | Hashes passwords with `bcrypt` (`cost = 10`) and validates server-side session tokens on every request, ensuring immediate revocation on logout (`FR-01`, `NFR-01`). |
 | **Automated Testing** | **Vitest (Unit, API/Integration, UI Component) + Playwright (E2E & Multi-Viewport)** | Covers all four required test levels: Unit, API/Database Integration, UI Component/Style, and End-to-End browser journeys across Desktop, Tablet, and Mobile viewports. |
@@ -221,6 +221,7 @@ model Registration {
   1. **Decision DB-01 (Composite Unique Constraint + State Transition for Re-Registration):** Instead of allowing multiple historical rows per `(eventId, participantId)`—which would require partial unique indexes to prevent concurrent duplicate inserts—we enforce `@@unique([eventId, participantId])`. When a participant cancels in Sprint 2 (`status = 'CANCELLED'`) and later re-registers (`BR-08`), the existing row is transitioned back to `REGISTERED` with a fresh `registeredAt` timestamp inside a capacity-checked transaction.
   2. **Decision DB-02 (Pessimistic Row Locking `SELECT ... FOR UPDATE` on `Event`):** Checking `COUNT(*) < event.capacity` in application memory without locking is vulnerable to race conditions when two participants request the last seat simultaneously. By locking the parent `Event` row via `SELECT id, capacity FROM events WHERE id = $1 FOR UPDATE` inside `prisma.$transaction`, competing registration transactions serialize cleanly on the target event without blocking unrelated events (`BR-02`, `NFR-03`).
   3. **Decision DB-03 (PostgreSQL-Backed `Session` Table Instead of Stateless JWTs):** Storing sessions in PostgreSQL (`sessions` table) guarantees that `POST /api/auth/logout` immediately revokes access on the backend (`AC-04`), which stateless JWTs cannot do without a server-side denylist.
+  4. **Decision DB-04 (Consistent Two-Row Lock Ordering `users` $\rightarrow$ `events` for Schedule Conflict Safety — Lab 7 `CR-01`):** To prevent a participant from simultaneously registering for two different overlapping events (`BR-11`, `AC-44`), locking only the target `Event` row is insufficient because each request targets a different event row. Inside `registerForEvent`, the transaction therefore locks the participant's `User` row (`SELECT id FROM users WHERE id = $1 FOR UPDATE`) **before** locking the target `Event` row (`SELECT id, capacity, "registrationDeadline", "startAt", "endAt" FROM events WHERE id = $2 FOR UPDATE`). Because no transaction in the system acquires an `events` lock before a `users` lock, lock acquisition follows a strict directed order (`users` $\rightarrow$ `events`), preventing PostgreSQL deadlocks while serializing concurrent registrations per participant without blocking unrelated users. No schema change or migration is required.
 
 ### 2.4 Idempotent Seed Data Specification (`server/prisma/seed.ts`)
 Running `npx --prefix server prisma db seed` (when `SEED_DEMO_DATA=true`) uses `upsert` on unique keys (`email`, `eventCode`, `registrationNumber`) so it is 100% safe to run repeatedly without creating duplicates:
@@ -301,7 +302,7 @@ To give the **TH-011_SoftCookie** University Skill-Building Event System a cohes
 | `GET /api/events` | List published events with seat counts (and query filters in Sprint 3) | Authenticated (`PARTICIPANT`, `ORGANIZER`) | `200 OK` | `400`, `401`, `500` | Sprint 1 & 3 |
 | `POST /api/events` | Create & publish a new skill-building event | `ORGANIZER` only | `201 Created` | `400`, `401`, `403`, `500` | Sprint 1 |
 | `GET /api/events/:id` | Retrieve single event detail & current user's registration state | Authenticated (`PARTICIPANT`, `ORGANIZER`) | `200 OK` | `401`, `404`, `500` | Sprint 1 |
-| `POST /api/events/:id/registrations` | Register current `PARTICIPANT` for event `:id` | `PARTICIPANT` only | `201 Created` | `401`, `403`, `404`, `409`, `500` | Sprint 1 |
+| `POST /api/events/:id/registrations` | Register current `PARTICIPANT` for event `:id` (enforces capacity, deadline, duplicate, and schedule conflict `SCHEDULE_CONFLICT`) | `PARTICIPANT` only | `201 Created` | `401`, `403`, `404`, `409` (`DEADLINE_PASSED`, `DUPLICATE_REGISTRATION`, `EVENT_FULL`, `SCHEDULE_CONFLICT`), `500` | Sprint 1 / Lab 7 |
 | `GET /api/registrations/my` | Retrieve current `PARTICIPANT`'s own registrations | `PARTICIPANT` only | `200 OK` | `401`, `403`, `500` | Sprint 1 |
 | `GET /api/registrations/:id` | Retrieve one owned registration detail | Owning `PARTICIPANT` only | `200 OK` | `401`, `403`, `404`, `500` | Sprint 1 |
 | `GET /api/events/:id/registrations` | Retrieve participant registration roster for owned event `:id` | Owning `ORGANIZER` only | `200 OK` | `401`, `403`, `404`, `500` | Sprint 1 |

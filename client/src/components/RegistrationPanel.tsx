@@ -58,6 +58,8 @@ export default function RegistrationPanel({
   // Set when the server answers DEADLINE_PASSED, e.g. from a tab left open
   // across the deadline, so the actions disappear without a reload.
   const [closedByServer, setClosedByServer] = useState(false);
+  // Set when the server answers SCHEDULE_CONFLICT (BR-11, CR-01, Lab 7).
+  const [isScheduleConflict, setIsScheduleConflict] = useState(false);
 
   const isParticipant = user?.role === "PARTICIPANT";
 
@@ -104,8 +106,12 @@ export default function RegistrationPanel({
       // closed while the page was open (BR-06).
       setError(caught.message);
       if (caught.code === "DEADLINE_PASSED") setClosedByServer(true);
+      // SCHEDULE_CONFLICT (BR-11, Lab 7 CR-01): show alert with link, keep button enabled.
+      if (caught.code === "SCHEDULE_CONFLICT") setIsScheduleConflict(true);
+      else setIsScheduleConflict(false);
     } else {
       setError("Something went wrong. Please try again.");
+      setIsScheduleConflict(false);
     }
   }
 
@@ -221,6 +227,17 @@ export default function RegistrationPanel({
               className="mb-3 rounded border border-cookie-errorText/30 bg-cookie-errorBg px-3 py-2 text-sm font-medium text-cookie-errorText"
             >
               {error}
+              {isScheduleConflict && (
+                <>
+                  {" "}
+                  <Link
+                    to="/my-registrations"
+                    className="underline hover:no-underline"
+                  >
+                    Review in My Registrations
+                  </Link>
+                </>
+              )}
             </div>
           )}
 

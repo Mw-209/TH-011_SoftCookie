@@ -115,7 +115,7 @@ test.describe("Sprint 2 Core Lifecycle Expansion (Deliverable 2)", () => {
     await expect(page.getByText("10 / 10 seats available")).toBeVisible();
 
     // 2. Organizer updates capacity from 10 to 15
-    const capacityInput = page.getByLabel("Capacity");
+    const capacityInput = page.getByLabel("Capacity", { exact: true });
     await capacityInput.fill("15");
     await page.getByRole("button", { name: "Save Changes" }).click();
 
@@ -125,7 +125,7 @@ test.describe("Sprint 2 Core Lifecycle Expansion (Deliverable 2)", () => {
     // Reload verifies persistence of capacity update
     await page.reload();
     await expect(page.getByText("15 / 15 seats available")).toBeVisible();
-    await expect(page.getByLabel("Capacity")).toHaveValue("15");
+    await expect(page.getByLabel("Capacity", { exact: true })).toHaveValue("15");
 
     // 3. Organizer sets registration deadline to a past date (expired event)
     const deadlineInput = page.getByLabel("Registration Deadline");
@@ -166,7 +166,7 @@ test.describe("Sprint 2 Core Lifecycle Expansion (Deliverable 2)", () => {
     await expect(page.getByText("19 / 20 seats available")).toBeVisible();
 
     // 2. Open My Registrations and cancel
-    await page.getByRole("link", { name: "My Registrations" }).click();
+    await page.getByRole("link", { name: "My Registrations", exact: true }).click();
     await expect(page).toHaveURL(/\/my-registrations$/);
     await expect(page.getByText("REGISTERED").first()).toBeVisible();
 

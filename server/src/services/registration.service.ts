@@ -5,6 +5,7 @@ import {
 } from "@prisma/client";
 import { getPrisma } from "../prisma.js";
 import { ApiError } from "../lib/errors.js";
+import { assertBeforeDeadline } from "../lib/deadline.js";
 
 /**
  * Statuses that occupy a seat (BR-02). CANCELLED releases its seat, which is
@@ -65,6 +66,38 @@ export function assertRegistrationEligible({
   }
 }
 
+export interface CancellationInput {
+  status: RegistrationStatus | "REGISTERED" | "ATTENDED" | "CANCELLED";
+  registrationDeadline: Date;
+  now?: Date;
+}
+
+/**
+ * Pure evaluation of the cancellation rules (F-06 3.2): only a REGISTERED row
+ * may be cancelled (BR-08, BR-09), and only until the registration deadline
+ * (BR-06). The state is checked first, so an already cancelled or attended
+ * record reports INVALID_STATE_TRANSITION even after the deadline.
+ */
+export function assertCancellationEligible({
+  status,
+  registrationDeadline,
+  now = new Date(),
+}: CancellationInput): void {
+  if (status !== RegistrationStatus.REGISTERED) {
+    throw ApiError.invalidStateTransition(
+      status === RegistrationStatus.ATTENDED
+        ? "An attended registration cannot be cancelled."
+        : "This registration is already cancelled."
+    );
+  }
+
+  assertBeforeDeadline(
+    registrationDeadline,
+    now,
+    "The registration deadline for this event has passed, so it can no longer be cancelled."
+  );
+}
+
 export interface PublicRegistration {
   id: string;
   registrationNumber: string;
@@ -72,6 +105,9 @@ export interface PublicRegistration {
   participantId: string;
   status: RegistrationStatus;
   registeredAt: string;
+  /** Additive in Sprint 2 (F-06, F-07); null until the transition happens. */
+  cancelledAt: string | null;
+  checkedInAt: string | null;
 }
 
 export function toPublicRegistration(
@@ -84,6 +120,8 @@ export function toPublicRegistration(
     participantId: registration.participantId,
     status: registration.status,
     registeredAt: registration.registeredAt.toISOString(),
+    cancelledAt: registration.cancelledAt?.toISOString() ?? null,
+    checkedInAt: registration.checkedInAt?.toISOString() ?? null,
   };
 }
 
@@ -98,6 +136,8 @@ export interface RegistrationWithEvent extends PublicRegistration {
     location: string;
     startAt: string;
     endAt: string;
+    /** Additive in Sprint 2 (F-06): lets the UI offer Cancel only while open. */
+    registrationDeadline: string;
   };
 }
 
@@ -112,6 +152,7 @@ const registrationWithEventInclude = {
       location: true,
       startAt: true,
       endAt: true,
+      registrationDeadline: true,
     },
   },
 } satisfies Prisma.RegistrationInclude;
@@ -126,6 +167,7 @@ type RegistrationRow = Registration & {
     location: string;
     startAt: Date;
     endAt: Date;
+    registrationDeadline: Date;
   };
 };
 
@@ -136,6 +178,7 @@ function toRegistrationWithEvent(row: RegistrationRow): RegistrationWithEvent {
       ...row.event,
       startAt: row.event.startAt.toISOString(),
       endAt: row.event.endAt.toISOString(),
+      registrationDeadline: row.event.registrationDeadline.toISOString(),
     },
   };
 }
@@ -191,15 +234,22 @@ export async function registerForEvent(
         // Prisma has no API for row locks, so this one statement is raw SQL.
         // No ::uuid cast: Prisma maps String @id to a text column, and casting
         // the parameter makes Postgres reject the comparison as text = uuid.
-        const locked = await tx.$queryRaw<Array<{ id: string; capacity: number }>>`
-          SELECT id, capacity FROM events WHERE id = ${eventId} FOR UPDATE
+        const locked = await tx.$queryRaw<
+          Array<{ id: string; capacity: number; registrationDeadline: Date }>
+        >`
+          SELECT id, capacity, "registrationDeadline" FROM events WHERE id = ${eventId} FOR UPDATE
         `;
 
         if (locked.length === 0) {
           throw ApiError.notFound("Event");
         }
 
-        const { capacity } = locked[0];
+        const { capacity, registrationDeadline } = locked[0];
+
+        // BR-06, checked before seats (F-05 3.2): once the window has closed
+        // nobody may register, whether or not a seat is free. Read under the
+        // lock, so a deadline moved earlier by the organizer applies at once.
+        assertBeforeDeadline(new Date(registrationDeadline));
 
         const [activeCount, existing] = await Promise.all([
           tx.registration.count({
@@ -210,7 +260,7 @@ export async function registerForEvent(
           }),
           tx.registration.findUnique({
             where: { eventId_participantId: { eventId, participantId } },
-            select: { status: true },
+            select: { id: true, status: true },
           }),
         ]);
 
@@ -219,6 +269,31 @@ export async function registerForEvent(
           activeCount,
           existingStatus: existing?.status ?? null,
         });
+
+        const remainingSeats = calculateRemainingSeats(
+          Number(capacity),
+          activeCount + 1
+        );
+
+        // Re-registration (F-06, BR-08, DEC-02): the (eventId, participantId)
+        // pair is unique, so a participant who cancelled gets their original
+        // row back with the same registration number instead of a new insert.
+        // Inserting would hit the unique index and fail with a 500.
+        if (existing?.status === RegistrationStatus.CANCELLED) {
+          const reactivated = await tx.registration.update({
+            where: { id: existing.id },
+            data: {
+              status: RegistrationStatus.REGISTERED,
+              cancelledAt: null,
+              registeredAt: new Date(),
+            },
+          });
+
+          return {
+            registration: toPublicRegistration(reactivated),
+            remainingSeats,
+          };
+        }
 
         const sequence = (await highestSequenceForYear(tx, year)) + attempt;
 
@@ -234,10 +309,7 @@ export async function registerForEvent(
 
         return {
           registration: toPublicRegistration(created),
-          remainingSeats: calculateRemainingSeats(
-            Number(capacity),
-            activeCount + 1
-          ),
+          remainingSeats,
         };
       });
     } catch (error) {
@@ -253,6 +325,76 @@ export async function registerForEvent(
     "INTERNAL_ERROR",
     "Could not allocate a registration number. Please try again."
   );
+}
+
+/**
+ * Cancels the participant's own registration and releases its seat (F-06,
+ * FR-09, BR-08).
+ *
+ * Checks run in this order: unknown registration (404), not the owner (403),
+ * then, under the event row lock, wrong state (409 INVALID_STATE_TRANSITION)
+ * and past deadline (409 DEADLINE_PASSED).
+ *
+ * The parent event row is locked with SELECT ... FOR UPDATE, the same lock
+ * registerForEvent and updateEvent take, and the registration's status is read
+ * again under that lock. Two simultaneous cancel clicks therefore run one after
+ * the other: the second sees CANCELLED and is rejected instead of cancelling
+ * twice, and the remainingSeats returned is counted after the change.
+ */
+export async function cancelRegistration(
+  registrationId: string,
+  participantId: string
+): Promise<RegistrationResult> {
+  const prisma = getPrisma();
+
+  return prisma.$transaction(async (tx) => {
+    const found = await tx.registration.findUnique({
+      where: { id: registrationId },
+      select: { participantId: true, eventId: true },
+    });
+
+    if (!found) {
+      throw ApiError.notFound("Registration");
+    }
+
+    if (found.participantId !== participantId) {
+      throw ApiError.forbiddenOwnership();
+    }
+
+    const locked = await tx.$queryRaw<
+      Array<{ capacity: number; registrationDeadline: Date }>
+    >`
+      SELECT capacity, "registrationDeadline" FROM events WHERE id = ${found.eventId} FOR UPDATE
+    `;
+    const { capacity, registrationDeadline } = locked[0];
+
+    const current = await tx.registration.findUniqueOrThrow({
+      where: { id: registrationId },
+      select: { status: true },
+    });
+
+    assertCancellationEligible({
+      status: current.status,
+      registrationDeadline: new Date(registrationDeadline),
+    });
+
+    const cancelled = await tx.registration.update({
+      where: { id: registrationId },
+      data: { status: RegistrationStatus.CANCELLED, cancelledAt: new Date() },
+    });
+
+    const activeCount = await tx.registration.count({
+      where: {
+        eventId: found.eventId,
+        status: { in: [...ACTIVE_REGISTRATION_STATUSES] },
+      },
+    });
+
+    return {
+      registration: toPublicRegistration(cancelled),
+      remainingSeats: calculateRemainingSeats(Number(capacity), activeCount),
+    };
+  });
 }
 
 /**
@@ -312,4 +454,87 @@ export async function getOwnedRegistration(
   }
 
   return toRegistrationWithEvent(row as RegistrationRow);
+}
+
+// ---------------------------------------------------------------------------
+// F-07: Participant Check-In & Attendance Recording
+// ---------------------------------------------------------------------------
+
+export interface CheckInInput {
+  status: RegistrationStatus | "REGISTERED" | "ATTENDED" | "CANCELLED";
+}
+
+/**
+ * Pure evaluation of BR-09: only a REGISTERED row may transition to ATTENDED.
+ * Kept free of database access so it is unit-testable (TEST-53 / UNIT-08).
+ */
+export function assertCheckInEligible({ status }: CheckInInput): void {
+  if (status !== RegistrationStatus.REGISTERED) {
+    throw ApiError.invalidStateTransition(
+      status === RegistrationStatus.ATTENDED
+        ? "This participant has already been checked in."
+        : "A cancelled registration cannot be checked in."
+    );
+  }
+}
+
+/**
+ * Marks a registration as ATTENDED with a checkedInAt timestamp (F-07, FR-10,
+ * BR-09). Only the owning ORGANIZER may call this (BR-04, BR-05).
+ *
+ * Checks run in this order: event not found (404), not the owner (403),
+ * registration not found / wrong event (404), then under the event lock wrong
+ * state (409 INVALID_STATE_TRANSITION).
+ *
+ * The event row is locked with SELECT ... FOR UPDATE so two simultaneous
+ * check-in attempts run serially: the second sees ATTENDED and is rejected
+ * (NFR-03).
+ */
+export async function checkInRegistration(
+  eventId: string,
+  registrationId: string,
+  organizerId: string
+): Promise<PublicRegistration> {
+  const prisma = getPrisma();
+
+  return prisma.$transaction(async (tx) => {
+    // Verify event exists and is owned by this organizer (BR-04, BR-05).
+    const event = await tx.event.findUnique({
+      where: { id: eventId },
+      select: { organizerId: true },
+    });
+
+    if (!event) {
+      throw ApiError.notFound("Event");
+    }
+
+    if (event.organizerId !== organizerId) {
+      throw ApiError.forbiddenOwnership();
+    }
+
+    // Lock the event row to serialize concurrent check-in attempts (NFR-03).
+    await tx.$queryRaw`SELECT id FROM events WHERE id = ${eventId} FOR UPDATE`;
+
+    // Verify the registration exists and belongs to this event.
+    const reg = await tx.registration.findUnique({
+      where: { id: registrationId },
+      select: { eventId: true, status: true },
+    });
+
+    if (!reg || reg.eventId !== eventId) {
+      throw ApiError.notFound("Registration");
+    }
+
+    assertCheckInEligible({ status: reg.status });
+
+    const updated = await tx.registration.update({
+      where: { id: registrationId },
+      data: {
+        status: RegistrationStatus.ATTENDED,
+        checkedInAt: new Date(),
+      },
+    });
+
+    return toPublicRegistration(updated);
+  });
 }

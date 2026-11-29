@@ -2,16 +2,28 @@ import { useEffect, useState } from "react";
 import { Link, useParams } from "react-router-dom";
 import { useAuth } from "../auth/AuthContext";
 import { ApiClientError } from "../api/client";
-import { fetchEventRoster, type EventRosterData } from "../api/roster";
-import { SKILL_CATEGORY_LABELS } from "../api/events";
+import {
+  checkInRegistration,
+  fetchEventRoster,
+  type EventRosterData,
+  type RosterRegistration,
+  type RosterRegistrationStatus,
+} from "../api/roster";
+import {
+  SKILL_CATEGORY_LABELS,
+  fetchEventAttendanceSummary,
+  type EventAttendanceSummary,
+} from "../api/events";
 import { formatDateTime, formatEventDateRange, formatTimeRange } from "../lib/datetime";
 import MapPinIcon from "../components/MapPinIcon";
 
 function RosterStatusBadge({ status }: { status: string }) {
-  const isRegistered = status === "REGISTERED";
-  const palette = isRegistered
-    ? "bg-cookie-successBg text-cookie-successText"
-    : "bg-cookie-readonlyBg text-cookie-cocoa/60";
+  const palette =
+    status === "REGISTERED"
+      ? "bg-cookie-successBg text-cookie-successText"
+      : status === "ATTENDED"
+        ? "bg-cookie-successBg text-cookie-successText"
+        : "bg-cookie-warningBg text-cookie-warningText";
 
   return (
     <span
@@ -26,9 +38,13 @@ export default function OrganizerRosterPage() {
   const { id } = useParams<{ id: string }>();
   const { user } = useAuth();
   const [data, setData] = useState<EventRosterData | null>(null);
+  const [summary, setSummary] = useState<EventAttendanceSummary | null>(null);
   const [isLoading, setIsLoading] = useState(true);
   const [isForbidden, setIsForbidden] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  // Separate action error so a failed check-in doesn't wipe the roster.
+  const [actionError, setActionError] = useState<string | null>(null);
+  const [checkingInId, setCheckingInId] = useState<string | null>(null);
 
   useEffect(() => {
     if (!id) return;
@@ -62,10 +78,63 @@ export default function OrganizerRosterPage() {
         if (active) setIsLoading(false);
       });
 
+    fetchEventAttendanceSummary(id)
+      .then((sum) => {
+        if (!active) return;
+        setSummary(sum);
+      })
+      .catch(() => {
+        // Fallback handled gracefully in view
+      });
+
     return () => {
       active = false;
     };
   }, [id]);
+
+  async function handleCheckIn(reg: RosterRegistration) {
+    if (!id) return;
+    setActionError(null);
+    setCheckingInId(reg.id);
+
+    try {
+      const result = await checkInRegistration(id, reg.id);
+      setData((current) =>
+        current
+          ? {
+              ...current,
+              registrations: current.registrations.map((r) =>
+                r.id === reg.id ? { ...r, ...result.registration } : r
+              ),
+            }
+          : current
+      );
+      fetchEventAttendanceSummary(id).then(setSummary).catch(() => {});
+    } catch (caught) {
+      setActionError(
+        caught instanceof ApiClientError
+          ? caught.message
+          : "Something went wrong. Please try again."
+      );
+    } finally {
+      setCheckingInId(null);
+    }
+  }
+
+  function renderCheckInButton(reg: RosterRegistration) {
+    if (reg.status !== "REGISTERED") return null;
+    const busy = checkingInId === reg.id;
+    return (
+      <button
+        type="button"
+        onClick={() => handleCheckIn(reg)}
+        disabled={busy}
+        className="min-h-[44px] whitespace-nowrap rounded bg-cookie-caramel px-3 py-1.5 text-xs font-medium text-white transition-colors hover:bg-cookie-amber disabled:cursor-not-allowed disabled:opacity-70"
+      >
+        {busy ? "Checking in..." : "Check In"}
+      </button>
+    );
+  }
 
   if ((user && user.role !== "ORGANIZER") || isForbidden) {
     return (
@@ -116,6 +185,15 @@ export default function OrganizerRosterPage() {
           className="rounded border border-cookie-errorText/30 bg-cookie-errorBg px-4 py-3 text-sm font-medium text-cookie-errorText"
         >
           {error}
+        </div>
+      )}
+
+      {actionError && (
+        <div
+          role="alert"
+          className="mb-4 rounded border border-cookie-errorText/30 bg-cookie-errorBg px-4 py-3 text-sm font-medium text-cookie-errorText"
+        >
+          {actionError}
         </div>
       )}
 
@@ -173,6 +251,58 @@ export default function OrganizerRosterPage() {
             </dl>
           </section>
 
+          {/* F-08: Attendance Summary Metrics Card (FR-11, BR-10) */}
+          <section
+            aria-label="Attendance Summary"
+            className="mb-8 rounded-lg border border-cookie-border bg-cookie-surface p-6 shadow-sm sm:p-8"
+          >
+            <h2 className="mb-4 text-xl font-bold text-cookie-cocoa">
+              Attendance Summary
+            </h2>
+            <div className="grid gap-4 sm:grid-cols-2 md:grid-cols-4">
+              <div className="rounded border border-cookie-border bg-cookie-cream/40 p-4">
+                <span className="text-xs font-medium text-cookie-cocoa/70">
+                  Attendance Rate
+                </span>
+                <p className="mt-1 text-2xl font-bold text-cookie-caramel">
+                  {summary
+                    ? `${summary.attendanceRatePercent}%`
+                    : `${data.registrations.filter((r) => r.status === "REGISTERED" || r.status === "ATTENDED").length > 0 ? (Math.round((data.registrations.filter((r) => r.status === "ATTENDED").length / data.registrations.filter((r) => r.status === "REGISTERED" || r.status === "ATTENDED").length) * 10000) / 100) : 0}%`}
+                </p>
+              </div>
+              <div className="rounded border border-cookie-border bg-cookie-cream/40 p-4">
+                <span className="text-xs font-medium text-cookie-cocoa/70">
+                  Skill Hours Delivered
+                </span>
+                <p className="mt-1 text-2xl font-bold text-cookie-cocoa">
+                  {summary
+                    ? `${summary.totalSkillHoursDelivered} hrs`
+                    : `${data.registrations.filter((r) => r.status === "ATTENDED").length * data.event.skillHours} hrs`}
+                </p>
+              </div>
+              <div className="rounded border border-cookie-border bg-cookie-cream/40 p-4">
+                <span className="text-xs font-medium text-cookie-cocoa/70">
+                  Attended / Confirmed
+                </span>
+                <p className="mt-1 text-2xl font-bold text-cookie-cocoa">
+                  {summary
+                    ? `${summary.attendedCount} / ${summary.activeRegistrationsCount}`
+                    : `${data.registrations.filter((r) => r.status === "ATTENDED").length} / ${data.event.activeRegistrationsCount}`}
+                </p>
+              </div>
+              <div className="rounded border border-cookie-border bg-cookie-cream/40 p-4">
+                <span className="text-xs font-medium text-cookie-cocoa/70">
+                  Cancelled Seats
+                </span>
+                <p className="mt-1 text-2xl font-bold text-cookie-cocoa">
+                  {summary
+                    ? summary.cancelledCount
+                    : data.registrations.filter((r) => r.status === "CANCELLED").length}
+                </p>
+              </div>
+            </div>
+          </section>
+
           {/* Participant Roster Section */}
           <section>
             <div className="mb-4 flex items-center justify-between">
@@ -212,6 +342,9 @@ export default function OrganizerRosterPage() {
                         <th scope="col" className="px-4 py-3">
                           Registered Date/Time
                         </th>
+                        <th scope="col" className="px-4 py-3">
+                          <span className="sr-only">Actions</span>
+                        </th>
                       </tr>
                     </thead>
                     <tbody>
@@ -231,9 +364,17 @@ export default function OrganizerRosterPage() {
                           </td>
                           <td className="px-4 py-3">
                             <RosterStatusBadge status={reg.status} />
+                            {reg.checkedInAt && (
+                              <span className="mt-1 block text-xs text-cookie-cocoa/70">
+                                Checked in {formatDateTime(reg.checkedInAt)}
+                              </span>
+                            )}
                           </td>
                           <td className="px-4 py-3 text-xs text-cookie-cocoa/80">
                             {formatDateTime(reg.registeredAt)}
+                          </td>
+                          <td className="px-4 py-3">
+                            {renderCheckInButton(reg)}
                           </td>
                         </tr>
                       ))}
@@ -263,6 +404,14 @@ export default function OrganizerRosterPage() {
                       <p className="mt-3 border-t border-cookie-border pt-2 text-xs text-cookie-cocoa/70">
                         Registered: {formatDateTime(reg.registeredAt)}
                       </p>
+                      {reg.checkedInAt && (
+                        <p className="text-xs text-cookie-cocoa/70">
+                          Checked in: {formatDateTime(reg.checkedInAt)}
+                        </p>
+                      )}
+                      {renderCheckInButton(reg) && (
+                        <div className="mt-3">{renderCheckInButton(reg)}</div>
+                      )}
                     </li>
                   ))}
                 </ul>

@@ -195,6 +195,82 @@ export function validateEventInput(body: unknown): ValidatedEventInput {
   };
 }
 
+/** Fields an owning organizer may change after publication (F-05, FR-07). */
+export interface EventUpdateInput {
+  capacity?: number;
+  registrationDeadline?: Date;
+}
+
+/**
+ * Validates a PATCH /api/events/:id payload against BR-01 (F-05 3.2).
+ * `startAt` is the stored event start, because the deadline must stay on or
+ * before it and the start itself is not editable.
+ */
+export function validateEventUpdateInput(
+  body: unknown,
+  context: { startAt: Date }
+): EventUpdateInput {
+  const raw =
+    body !== null && typeof body === "object"
+      ? (body as Record<string, unknown>)
+      : {};
+  const details: Record<string, string> = {};
+
+  // Only these two fields are editable (FR-07); anything else in the payload,
+  // such as title, organizerId or startAt, is ignored rather than rejected.
+  const hasCapacity = raw.capacity !== undefined;
+  const hasDeadline = raw.registrationDeadline !== undefined;
+
+  if (!hasCapacity && !hasDeadline) {
+    throw ApiError.validation("Provide a capacity or a registration deadline to update.", {
+      capacity: "Provide a capacity or a registration deadline to update.",
+      registrationDeadline: "Provide a capacity or a registration deadline to update.",
+    });
+  }
+
+  const result: EventUpdateInput = {};
+
+  if (hasCapacity) {
+    result.capacity = readInteger(raw, "capacity", "Capacity", details);
+  }
+
+  if (hasDeadline) {
+    const deadline = readDate(
+      raw,
+      "registrationDeadline",
+      "Registration deadline",
+      details
+    );
+
+    // A deadline already in the past is allowed: it closes registration now
+    // (F-05 3.2). Only the ordering against the stored start is enforced.
+    if (deadline && deadline.getTime() > context.startAt.getTime()) {
+      details.registrationDeadline =
+        "Registration deadline must be on or before the start date and time.";
+    }
+
+    if (deadline) {
+      result.registrationDeadline = deadline;
+    }
+  }
+
+  if (Object.keys(details).length > 0) {
+    throw ApiError.validation("Please correct the highlighted fields.", details);
+  }
+
+  return result;
+}
+
+/** BR-07: capacity may never drop below the seats already taken. */
+export function assertCapacityFloor(
+  newCapacity: number,
+  activeCount: number
+): void {
+  if (newCapacity < activeCount) {
+    throw ApiError.capacityBelowActiveCount(activeCount);
+  }
+}
+
 type EventWithCounts = Event & {
   organizer: { name: string };
   _count: { registrations: number };
@@ -331,12 +407,75 @@ export async function getEventById(id: string): Promise<PublicEvent> {
   return toPublicEvent(event as EventWithCounts);
 }
 
+/**
+ * Updates capacity and/or registration deadline for an event the organizer
+ * owns (F-05, FR-07).
+ *
+ * The event row is locked with SELECT ... FOR UPDATE before the active seats
+ * are counted, the same lock registerForEvent takes. A registration and a
+ * capacity reduction for the same event therefore run one after the other, so
+ * the capacity floor (BR-07) is checked against a count that cannot change
+ * underneath it (NFR-03).
+ *
+ * Checks run in this order: unknown event (404), not the owner (403), invalid
+ * payload (400), capacity below active registrations (409). Ownership comes
+ * before validation so a non-owner learns nothing about the event's data.
+ */
+export async function updateEvent(
+  eventId: string,
+  organizerId: string,
+  body: unknown
+): Promise<PublicEvent> {
+  const prisma = getPrisma();
+
+  return prisma.$transaction(async (tx) => {
+    // No ::uuid cast, for the same reason as registerForEvent: Prisma maps
+    // String @id to a text column.
+    const locked = await tx.$queryRaw<
+      Array<{ id: string; organizerId: string; startAt: Date }>
+    >`
+      SELECT id, "organizerId", "startAt" FROM events WHERE id = ${eventId} FOR UPDATE
+    `;
+
+    if (locked.length === 0) {
+      throw new ApiError(404, "NOT_FOUND", "Event not found.");
+    }
+
+    const event = locked[0];
+
+    if (event.organizerId !== organizerId) {
+      throw ApiError.forbiddenOwnership();
+    }
+
+    const input = validateEventUpdateInput(body, {
+      startAt: new Date(event.startAt),
+    });
+
+    if (input.capacity !== undefined) {
+      const activeCount = await tx.registration.count({
+        where: { eventId, status: { in: [...ACTIVE_REGISTRATION_STATUSES] } },
+      });
+      assertCapacityFloor(input.capacity, activeCount);
+    }
+
+    const updated = await tx.event.update({
+      where: { id: eventId },
+      data: input,
+      include: eventInclude,
+    });
+
+    return toPublicEvent(updated as EventWithCounts);
+  });
+}
+
 export interface EventRosterRegistration {
   id: string;
   registrationNumber: string;
   eventId: string;
   status: RegistrationStatus;
   registeredAt: string;
+  cancelledAt: string | null;
+  checkedInAt: string | null;
   participant: {
     id: string;
     name: string;
@@ -422,11 +561,148 @@ export async function getEventRoster(
       eventId: r.eventId,
       status: r.status,
       registeredAt: r.registeredAt.toISOString(),
+      cancelledAt: r.cancelledAt?.toISOString() ?? null,
+      checkedInAt: r.checkedInAt?.toISOString() ?? null,
       participant: {
         id: r.participant.id,
         name: r.participant.name,
         email: r.participant.email,
       },
     })),
+  };
+}
+
+// ---------------------------------------------------------------------------
+// F-08: Attendance Reporting & Event Summaries (FR-11, BR-10)
+// ---------------------------------------------------------------------------
+
+export interface AttendanceMetricsInput {
+  capacity: number;
+  skillHours: number;
+  registeredCount: number;
+  attendedCount: number;
+  cancelledCount: number;
+}
+
+export interface AttendanceMetrics {
+  capacity: number;
+  registeredCount: number;
+  attendedCount: number;
+  cancelledCount: number;
+  activeRegistrationsCount: number;
+  remainingSeats: number;
+  attendanceRatePercent: number;
+  totalSkillHoursDelivered: number;
+}
+
+export interface EventSummaryPayload extends AttendanceMetrics {
+  eventId: string;
+  eventCode: string;
+  title: string;
+  skillCategory: SkillCategory;
+  skillHours: number;
+  organizerId: string;
+}
+
+/**
+ * Pure calculation of BR-10 attendance metrics:
+ * - attendanceRatePercent = ROUND((attendedCount / (registeredCount + attendedCount)) * 100, 2)
+ * - totalSkillHoursDelivered = attendedCount * event.skillHours
+ * Kept pure for unit testing (TEST-59 / UNIT-09).
+ */
+export function calculateAttendanceMetrics({
+  capacity,
+  skillHours,
+  registeredCount,
+  attendedCount,
+  cancelledCount,
+}: AttendanceMetricsInput): AttendanceMetrics {
+  const activeRegistrationsCount = registeredCount + attendedCount;
+  const remainingSeats = Math.max(0, capacity - activeRegistrationsCount);
+  const rateDenominator = registeredCount + attendedCount;
+  const attendanceRatePercent =
+    rateDenominator > 0
+      ? Math.round((attendedCount / rateDenominator) * 10000) / 100
+      : 0;
+  const totalSkillHoursDelivered = attendedCount * skillHours;
+
+  return {
+    capacity,
+    registeredCount,
+    attendedCount,
+    cancelledCount,
+    activeRegistrationsCount,
+    remainingSeats,
+    attendanceRatePercent,
+    totalSkillHoursDelivered,
+  };
+}
+
+/**
+ * Computes the server-authoritative attendance summary for an event (FR-11, BR-10).
+ * Enforces BR-05: only the owning organizer may inspect attendance metrics.
+ */
+export async function getEventSummary(
+  eventId: string,
+  organizerId: string
+): Promise<EventSummaryPayload> {
+  const prisma = getPrisma();
+  const event = await prisma.event.findUnique({
+    where: { id: eventId },
+    select: {
+      id: true,
+      eventCode: true,
+      title: true,
+      skillCategory: true,
+      skillHours: true,
+      capacity: true,
+      organizerId: true,
+    },
+  });
+
+  if (!event) {
+    throw ApiError.notFound("Event");
+  }
+
+  if (event.organizerId !== organizerId) {
+    throw ApiError.forbiddenOwnership();
+  }
+
+  const counts = await prisma.registration.groupBy({
+    by: ["status"],
+    where: { eventId },
+    _count: { _all: true },
+  });
+
+  let registeredCount = 0;
+  let attendedCount = 0;
+  let cancelledCount = 0;
+
+  for (const group of counts) {
+    if (group.status === RegistrationStatus.REGISTERED) {
+      registeredCount = group._count._all;
+    } else if (group.status === RegistrationStatus.ATTENDED) {
+      attendedCount = group._count._all;
+    } else if (group.status === RegistrationStatus.CANCELLED) {
+      cancelledCount = group._count._all;
+    }
+  }
+
+  const metrics = calculateAttendanceMetrics({
+    capacity: event.capacity,
+    skillHours: event.skillHours,
+    registeredCount,
+    attendedCount,
+    cancelledCount,
+  });
+
+  return {
+    eventId: event.id,
+    eventCode: event.eventCode,
+    title: event.title,
+    skillCategory: event.skillCategory,
+    skillHours: event.skillHours,
+    organizerId: event.organizerId,
+    ...metrics,
   };
 }

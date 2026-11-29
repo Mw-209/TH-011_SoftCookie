@@ -4,10 +4,15 @@ import {
   createEvent,
   getEventById,
   getEventRoster,
+  getEventSummary,
   listEvents,
+  updateEvent,
   validateEventInput,
 } from "../services/event.service.js";
-import { registerForEvent } from "../services/registration.service.js";
+import {
+  checkInRegistration,
+  registerForEvent,
+} from "../services/registration.service.js";
 
 export const eventRouter = Router();
 
@@ -52,6 +57,27 @@ eventRouter.get(
   }
 );
 
+// PATCH /api/events/:id — owning ORGANIZER only (F-05 3.2, BR-04, BR-05)
+eventRouter.patch(
+  "/:id",
+  requireRole("ORGANIZER"),
+  async (req: Request, res: Response, next: NextFunction) => {
+    try {
+      // Ownership is checked against the session user inside the service;
+      // only capacity and registrationDeadline are read from the body.
+      const event = await updateEvent(
+        req.params.id,
+        req.currentUser!.id,
+        req.body
+      );
+
+      res.status(200).json({ data: { event } });
+    } catch (error) {
+      next(error);
+    }
+  }
+);
+
 // POST /api/events/:id/registrations — PARTICIPANT only (F-03 7.1, BR-04)
 eventRouter.post(
   "/:id/registrations",
@@ -77,6 +103,42 @@ eventRouter.get(
     try {
       const roster = await getEventRoster(req.params.id, req.currentUser!.id);
       res.status(200).json({ data: roster });
+    } catch (error) {
+      next(error);
+    }
+  }
+);
+
+// POST /api/events/:id/registrations/:regId/check-in — owning ORGANIZER only (F-07 3.2, BR-04, BR-05, BR-09)
+eventRouter.post(
+  "/:id/registrations/:regId/check-in",
+  requireRole("ORGANIZER"),
+  async (req: Request, res: Response, next: NextFunction) => {
+    try {
+      // Body is ignored; organizer identity comes from the session (BR-04).
+      const registration = await checkInRegistration(
+        req.params.id,
+        req.params.regId,
+        req.currentUser!.id
+      );
+      res.status(200).json({ data: { registration } });
+    } catch (error) {
+      next(error);
+    }
+  }
+);
+
+// GET /api/events/:id/summary — owning ORGANIZER only (F-08, FR-11, BR-04, BR-05, BR-10)
+eventRouter.get(
+  "/:id/summary",
+  requireRole("ORGANIZER"),
+  async (req: Request, res: Response, next: NextFunction) => {
+    try {
+      const summary = await getEventSummary(
+        req.params.id,
+        req.currentUser!.id
+      );
+      res.status(200).json({ data: { summary } });
     } catch (error) {
       next(error);
     }

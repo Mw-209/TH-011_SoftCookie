@@ -314,3 +314,34 @@ describe("TEST-15 [API-09]: Event discovery", () => {
     expect(JSON.stringify(res.body)).not.toContain("passwordHash");
   });
 });
+
+describe("TH050-UAT-01 regression (#44): whitespace description on POST /api/events", () => {
+  it("rejects a whitespace-only description with 400 and stores nothing", async () => {
+    const before = await countTestEvents();
+
+    const res = await request(app)
+      .post("/api/events")
+      .set("Cookie", organizerCookie)
+      .send(validPayload({ description: " ".repeat(12) }));
+
+    expect(res.status).toBe(400);
+    expect(res.body.error.code).toBe("VALIDATION_ERROR");
+    expect(res.body.error.details.description).toBe("Description is required.");
+    expect(await countTestEvents()).toBe(before);
+  });
+
+  it("rejects a description under 10 characters once trimmed", async () => {
+    const before = await countTestEvents();
+
+    const res = await request(app)
+      .post("/api/events")
+      .set("Cookie", organizerCookie)
+      .send(validPayload({ description: "    short    " }));
+
+    expect(res.status).toBe(400);
+    expect(res.body.error.details.description).toBe(
+      "Description must be between 10 and 2000 characters."
+    );
+    expect(await countTestEvents()).toBe(before);
+  });
+});

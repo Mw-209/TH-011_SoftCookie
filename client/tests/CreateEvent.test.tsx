@@ -405,3 +405,61 @@ describe("TEST-16 [UI-03]: Create Event form", () => {
     ).not.toBeInTheDocument();
   });
 });
+
+describe("TH050-UAT-01 regression (#44): description is trimmed before validation", () => {
+  it("rejects a whitespace-only description without calling the API", async () => {
+    const user = userEvent.setup({ delay: null });
+    renderPage();
+    await screen.findByLabelText(/Description/);
+
+    await fillValidForm(user);
+    await user.clear(screen.getByLabelText(/Description/));
+    await user.type(screen.getByLabelText(/Description/), " ".repeat(12));
+    await user.click(screen.getByRole("button", { name: "Publish Event" }));
+
+    expect(
+      await screen.findByText("Description is required.")
+    ).toBeInTheDocument();
+    expect(
+      fetchMock.mock.calls.filter(([path]) => path === "/api/events")
+    ).toHaveLength(0);
+  });
+
+  it("sends the trimmed description to the API", async () => {
+    const user = userEvent.setup({ delay: null });
+    renderPage();
+    await screen.findByLabelText(/Description/);
+
+    fetchMock.mockImplementation((path: string) =>
+      Promise.resolve(
+        path === "/api/events"
+          ? jsonResponse(
+              { data: { event: { id: "e-1", eventCode: "EVT-2026-0004" } } },
+              201
+            )
+          : sessionFor("ORGANIZER")
+      )
+    );
+
+    await fillValidForm(user);
+    await user.clear(screen.getByLabelText(/Description/));
+    await user.type(
+      screen.getByLabelText(/Description/),
+      "   Hands-on containerization workshop.   "
+    );
+    await user.click(screen.getByRole("button", { name: "Publish Event" }));
+
+    await waitFor(() => {
+      expect(
+        fetchMock.mock.calls.filter(([path]) => path === "/api/events")
+      ).toHaveLength(1);
+    });
+
+    const [, init] = fetchMock.mock.calls.find(
+      ([path]) => path === "/api/events"
+    ) as [string, RequestInit];
+    expect(JSON.parse(init.body as string).description).toBe(
+      "Hands-on containerization workshop."
+    );
+  });
+});

@@ -4,8 +4,8 @@
 **Project Theme:** Theme 3 — Event Registration and Attendance System  
 **Specialized Context:** University Skill-Building Event Registration and Attendance System  
 **Team Name:** TH-011_SoftCookie  
-**Document Version:** 1.1 (Engineering Baseline — Aligned with CPE 334 SDD/TDD Conventions)  
-**Last Updated:** 2026-11-11  
+**Document Version:** 2.0 (Deliverable 2 Candidate Release)  
+**Last Updated:** 2026-11-29  
 
 | Team Member | Student ID | GitHub Username | Role / Participation |
 | :--- | :--- | :--- | :--- |

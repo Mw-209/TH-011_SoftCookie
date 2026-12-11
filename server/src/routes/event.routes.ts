@@ -6,6 +6,7 @@ import {
   getEventRoster,
   getEventSummary,
   listEvents,
+  parseEventListFilter,
   updateEvent,
   validateEventInput,
 } from "../services/event.service.js";
@@ -36,10 +37,11 @@ eventRouter.post(
   }
 );
 
-// GET /api/events — any authenticated user
-eventRouter.get("/", async (_req: Request, res: Response, next: NextFunction) => {
+// GET /api/events — any authenticated user (supports F-08 search, filter, sort)
+eventRouter.get("/", async (req: Request, res: Response, next: NextFunction) => {
   try {
-    res.status(200).json({ data: { events: await listEvents() } });
+    const filter = parseEventListFilter(req.query as Record<string, unknown>);
+    res.status(200).json({ data: { events: await listEvents(filter) } });
   } catch (error) {
     next(error);
   }

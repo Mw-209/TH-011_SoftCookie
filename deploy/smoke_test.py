@@ -115,10 +115,11 @@ def main() -> int:
         status, _, events_body = request_http(opener, f"{base_url}/api/events")
         assert status == 200, f"Authenticated GET /api/events returned {status}: {events_body[:200]}"
         events_payload = json.loads(events_body)
-        assert isinstance(events_payload.get("data"), list), (
+        events_list = events_payload.get("data", {}).get("events")
+        assert isinstance(events_list, list), (
             f"Unexpected /api/events payload: {events_body[:200]}"
         )
-        print(f"PASS authenticated /api/events ({len(events_payload['data'])} events)")
+        print(f"PASS authenticated /api/events ({len(events_list)} events)")
 
         status, _, logout_body = request_http(opener, f"{base_url}/api/auth/logout", method="POST")
         assert status == 200, f"POST /api/auth/logout returned {status}: {logout_body[:200]}"

@@ -3,8 +3,8 @@
 **Course:** CPE 334 — Introduction to Software Engineering in the Age of AI Agents (Semester 1/2026)  
 **Project Theme:** Theme 3 — Event Registration and Attendance System (University Skill-Building Context)  
 **Team Name:** TH-011_SoftCookie  
-**Document Version:** 2.1 (Lab 7 `CR-01` Maintenance Scope Update — `BR-11`)  
-**Last Updated:** 2026-11-29  
+**Document Version:** 3.0 (Final Integrated Product Release — Sprints 1–3 & Labs 5–7 Complete)  
+**Last Updated:** 2026-12-11  
 
 ---
 
@@ -72,4 +72,5 @@ flowchart LR
 | :--- | :--- | :--- | :--- | :--- |
 | *Baseline* | 2026-11-11 | Baseline v1.1 | Initial product baseline established prior to Sprint 1 implementation. | Baseline Frozen |
 | *D2-Rel* | 2026-11-29 | F-05, F-06, F-07, F-08 | Deliverable 2 Candidate Release: Sprint 2 core lifecycle verified (F-05, F-06, F-07) and Sprint 3 checkpoint progress verified (F-08 summary metrics). | Verified |
-| *CR-01* | 2026-11-29 | `F-03`, `F-06`, `BR-11` (`AC-40`–`AC-45`, Issue `#50`) | Lab 7 Sprint 1 maintenance change: prevent participants from holding active registrations (`REGISTERED`/`ATTENDED`) for overlapping events (`409 SCHEDULE_CONFLICT`), including re-registration and concurrent requests, to prevent wasted seats and low attendance. | Contracted (Part A) |
+| *CR-01* | 2026-11-29 | `F-03`, `F-06`, `BR-11` (`AC-40`–`AC-45`, Issue `#50`) | Lab 7 Sprint 1 maintenance change: prevent participants from holding active registrations (`REGISTERED`/`ATTENDED`) for overlapping events (`409 SCHEDULE_CONFLICT`), including re-registration and concurrent requests, to prevent wasted seats and low attendance. | Implemented & Verified (PR `#51`–`#53`, `b8cd9fd`) |
+| *Final-Rel* | 2026-12-11 | `F-08` (`FR-12`, `AC-39`, Issues `#54`, `#55`) | Sprint 3 Final Completion: implemented event catalog keyword search, `skillCategory` filter (`TECHNICAL`, `DATA_AI`, `COMMUNICATION`, `CAREER`), seat availability filter, sorting, and `E2E-11` (`TEST-63`–`TEST-65`, PR `#56`). | Implemented & Verified (`5c3b4af`) |

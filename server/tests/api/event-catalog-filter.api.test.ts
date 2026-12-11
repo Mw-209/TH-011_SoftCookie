@@ -61,7 +61,7 @@ async function createFixtures(): Promise<void> {
       endAt: new Date(now + 10 * DAY + 3 * HOUR),
       registrationDeadline: new Date(now + 5 * DAY),
       capacity: 10,
-      createdAt: new Date(now - 3 * DAY),
+      createdAt: new Date(now - 1 * DAY),
       organizerId: organizer1Id,
     },
   });
@@ -78,7 +78,7 @@ async function createFixtures(): Promise<void> {
       endAt: new Date(now + 20 * DAY + 4 * HOUR),
       registrationDeadline: new Date(now + 15 * DAY),
       capacity: 1,
-      createdAt: new Date(now - 2 * DAY),
+      createdAt: new Date(now - 3 * DAY),
       organizerId: organizer1Id,
     },
   });
@@ -104,7 +104,7 @@ async function createFixtures(): Promise<void> {
       endAt: new Date(now + 30 * DAY + 2 * HOUR),
       registrationDeadline: new Date(now + 25 * DAY),
       capacity: 15,
-      createdAt: new Date(now - 1 * DAY),
+      createdAt: new Date(now - 2 * DAY),
       organizerId: organizer1Id,
     },
   });
@@ -227,7 +227,7 @@ describe("TEST-63 [API-33]: Event catalog search, filtering, and sorting (FR-12,
     expect(newestRes.status).toBe(200);
     expect(
       newestRes.body.data.events.map((e: { eventCode: string }) => e.eventCode)
-    ).toEqual([CODE_CAREER_OPEN, CODE_DATA_FULL, CODE_TECH_OPEN]);
+    ).toEqual([CODE_TECH_OPEN, CODE_CAREER_OPEN, CODE_DATA_FULL]);
   });
 
   it("returns 400 VALIDATION_ERROR on invalid filter query parameters", async () => {

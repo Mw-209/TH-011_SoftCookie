@@ -1,5 +1,5 @@
 import { describe, it, expect, vi, afterEach, beforeEach } from "vitest";
-import { render, screen } from "@testing-library/react";
+import { render, screen, within } from "@testing-library/react";
 import { MemoryRouter, Route, Routes } from "react-router-dom";
 import EventCatalogPage from "../src/pages/EventCatalogPage";
 import EventDetailPage from "../src/pages/EventDetailPage";
@@ -196,10 +196,11 @@ describe("TEST-17 [UI-04]: Event catalog states and seat badges", () => {
 
     expect(await screen.findByText("EVT-2026-0001")).toBeInTheDocument();
     expect(screen.getByText("EVT-2026-0002")).toBeInTheDocument();
-    expect(screen.getAllByRole("listitem")).toHaveLength(2);
+    const items = screen.getAllByRole("listitem");
+    expect(items).toHaveLength(2);
 
-    expect(screen.getByText("Technical")).toBeInTheDocument();
-    expect(screen.getByText("Data & AI")).toBeInTheDocument();
+    expect(within(items[0]).getByText("Technical")).toBeInTheDocument();
+    expect(within(items[1]).getByText("Data & AI")).toBeInTheDocument();
     expect(screen.getByText("3 skill hours")).toBeInTheDocument();
 
     expect(

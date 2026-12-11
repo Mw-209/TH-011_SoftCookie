@@ -382,15 +382,118 @@ export async function createEvent(
   );
 }
 
-/** All events, earliest start first (F-02 7.2). */
-export async function listEvents(): Promise<PublicEvent[]> {
+export type EventSortOption = "startAt_asc" | "startAt_desc" | "createdAt_desc";
+
+export interface EventListFilter {
+  search?: string;
+  category?: SkillCategory;
+  onlyAvailable?: boolean;
+  sort?: EventSortOption;
+}
+
+const SORT_OPTIONS: readonly EventSortOption[] = [
+  "startAt_asc",
+  "startAt_desc",
+  "createdAt_desc",
+];
+
+/** Parses and validates query parameters for GET /api/events (F-08, FR-12). */
+export function parseEventListFilter(
+  query: Record<string, unknown>
+): EventListFilter {
+  const details: Record<string, string> = {};
+  const filter: EventListFilter = {};
+
+  if (typeof query.search === "string" && query.search.trim() !== "") {
+    filter.search = query.search.trim();
+  }
+
+  if (typeof query.category === "string" && query.category.trim() !== "") {
+    const normalized = query.category.trim().toUpperCase();
+    if (normalized !== "ALL") {
+      if (!SKILL_CATEGORIES.includes(normalized)) {
+        details.category = `Category must be one of: ${SKILL_CATEGORIES.join(", ")}.`;
+      } else {
+        filter.category = normalized as SkillCategory;
+      }
+    }
+  }
+
+  if (typeof query.onlyAvailable === "string" && query.onlyAvailable.trim() !== "") {
+    const normalized = query.onlyAvailable.trim().toLowerCase();
+    if (normalized === "true" || normalized === "1") {
+      filter.onlyAvailable = true;
+    } else if (normalized === "false" || normalized === "0") {
+      filter.onlyAvailable = false;
+    } else {
+      details.onlyAvailable = "onlyAvailable must be true or false.";
+    }
+  } else if (typeof query.availability === "string" && query.availability.trim() !== "") {
+    const normalized = query.availability.trim().toLowerCase();
+    if (normalized === "open") {
+      filter.onlyAvailable = true;
+    } else if (normalized === "all") {
+      filter.onlyAvailable = false;
+    } else {
+      details.availability = "availability must be open or all.";
+    }
+  }
+
+  if (typeof query.sort === "string" && query.sort.trim() !== "") {
+    const normalized = query.sort.trim() as EventSortOption;
+    if (!SORT_OPTIONS.includes(normalized)) {
+      details.sort = `Sort must be one of: ${SORT_OPTIONS.join(", ")}.`;
+    } else {
+      filter.sort = normalized;
+    }
+  }
+
+  if (Object.keys(details).length > 0) {
+    throw ApiError.validation("Invalid catalog filter parameters.", details);
+  }
+
+  return filter;
+}
+
+/** Published events with optional search, category, availability filter, and sort (F-02, F-08). */
+export async function listEvents(
+  filter: EventListFilter = {}
+): Promise<PublicEvent[]> {
   const prisma = getPrisma();
+  const where: Prisma.EventWhereInput = {};
+
+  if (filter.search) {
+    where.OR = [
+      { title: { contains: filter.search, mode: "insensitive" } },
+      { location: { contains: filter.search, mode: "insensitive" } },
+      { eventCode: { contains: filter.search, mode: "insensitive" } },
+    ];
+  }
+
+  if (filter.category) {
+    where.skillCategory = filter.category;
+  }
+
+  const orderBy: Prisma.EventOrderByWithRelationInput[] =
+    filter.sort === "startAt_desc"
+      ? [{ startAt: "desc" }, { eventCode: "asc" }]
+      : filter.sort === "createdAt_desc"
+        ? [{ createdAt: "desc" }, { eventCode: "desc" }]
+        : [{ startAt: "asc" }, { eventCode: "asc" }];
+
   const events = await prisma.event.findMany({
-    orderBy: { startAt: "asc" },
+    where,
+    orderBy,
     include: eventInclude,
   });
 
-  return events.map((event) => toPublicEvent(event as EventWithCounts));
+  const mapped = events.map((event) => toPublicEvent(event as EventWithCounts));
+
+  if (filter.onlyAvailable) {
+    return mapped.filter((event) => event.remainingSeats > 0);
+  }
+
+  return mapped;
 }
 
 export async function getEventById(id: string): Promise<PublicEvent> {

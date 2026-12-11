@@ -5,6 +5,9 @@ export default defineConfig({
   // Removes events published by the suite; see global-teardown.ts.
   globalTeardown: "./global-teardown.ts",
   fullyParallel: false,
+  // Specs share the seeded events and clear `registrations` in afterEach, so
+  // serialize workers to prevent cross-file database contention.
+  workers: 1,
   retries: 0,
   use: {
     baseURL: process.env.E2E_BASE_URL || "http://localhost:5173",

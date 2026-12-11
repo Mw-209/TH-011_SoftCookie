@@ -57,8 +57,37 @@ export interface UpdateEventPayload {
   registrationDeadline?: string;
 }
 
-export async function fetchEvents(): Promise<EventSummary[]> {
-  const data = await apiFetch<{ events: EventSummary[] }>("/api/events");
+export type EventSortOption = "startAt_asc" | "startAt_desc" | "createdAt_desc";
+
+export interface EventListFilters {
+  search?: string;
+  category?: SkillCategory | "";
+  onlyAvailable?: boolean;
+  sort?: EventSortOption;
+}
+
+export async function fetchEvents(
+  filters: EventListFilters = {}
+): Promise<EventSummary[]> {
+  const params = new URLSearchParams();
+  const trimmedSearch = filters.search?.trim();
+
+  if (trimmedSearch) {
+    params.set("search", trimmedSearch);
+  }
+  if (filters.category) {
+    params.set("category", filters.category);
+  }
+  if (filters.onlyAvailable) {
+    params.set("onlyAvailable", "true");
+  }
+  if (filters.sort && filters.sort !== "startAt_asc") {
+    params.set("sort", filters.sort);
+  }
+
+  const query = params.toString();
+  const path = query ? `/api/events?${query}` : "/api/events";
+  const data = await apiFetch<{ events: EventSummary[] }>(path);
   return data.events;
 }
 
